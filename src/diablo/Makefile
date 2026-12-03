@@ -114,7 +114,7 @@ CFLAGS   := -std=gnu11 -DVERSION='"0.4.2"' $(COMMON)
 # is in flight the kernel refuses blocking slot reads and the CPU must not
 # touch CRAM0, so every musl FILE operation (the four __stdio_* vtable
 # functions) and every path call the game makes directly first waits for it
-# (of_bridge_drain). Verify with: nm app.elf | grep __wrap_
+# and empties the CRAM0 stage (of_bridge_drain). Verify with: nm app.elf | grep __wrap_
 BRIDGE_WRAP := $(foreach f,__stdio_read __stdio_write __stdio_seek __stdio_close \
                fopen access stat remove rename truncate mkdir,-Wl,--wrap=$(f))
 LDFLAGS := $(ARCH) -nostdlib -static -T $(SDK)/app.ld -L$(MUSL)/lib \

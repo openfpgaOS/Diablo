@@ -14,7 +14,8 @@
  *
  * The bridge carries one transfer at a time and the kernel fails a blocking
  * read issued while an async one is in flight, and the CPU must not touch
- * CRAM0 then either. of_bridge_drain() retires an in-flight transfer; the
+ * CRAM0 then, nor after a save file is closed until the next bridge read.
+ * of_bridge_drain() retires an in-flight transfer and empties the stage; the
  * build wraps every stdio/path entry point that can reach the bridge or the
  * CRAM0 save windows (see LDFLAGS in the Makefile) so it runs before them.
  */
@@ -43,7 +44,8 @@ int of_mpq_prefetch_read(FILE *fp, uint64_t off, void *dst, uint32_t len);
  * staged chunk into the ring, issue the next transfer. Called by the audio
  * pump; cheap when there is nothing to do. */
 void of_mpq_prefetch_pump(void);
-/* Wait for an in-flight async transfer to finish (bounded). */
+/* Wait for an in-flight async transfer to finish (bounded) and copy what it
+ * staged out of CRAM0. */
 void of_bridge_drain(void);
 
 #else

@@ -151,7 +151,7 @@ static void pf_issue(void)
 	pf.fill_len = len;
 }
 
-void of_bridge_drain(void)
+static void pf_wait(void)
 {
 	if (!pf_inflight)
 		return;
@@ -170,6 +170,14 @@ void of_bridge_drain(void)
 			return;
 		}
 	}
+}
+
+void of_bridge_drain(void)
+{
+	pf_wait();
+	/* Closing a save file hands CRAM0 to the bridge, after which the CPU can
+	 * no longer read the stage (it traps). Empty it before any file call. */
+	pf_copy(0);
 }
 
 void of_mpq_prefetch_pump(void)
