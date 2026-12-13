@@ -138,7 +138,7 @@ private:
 #ifdef OPENFPGAOS
 	/* HW-mixer SFX state. When hw_pcm_ptr_ != nullptr, this SoundSample
 	 * plays through the openfpgaOS HW PCM mixer instead of Aulib.
-	 * For 16-bit WAVs, hw_pcm_ptr_ points into file_data_ (shared
+	 * For 16-bit WAVs, hw_pcm_ptr_ is an alias into file_data_ (shared
 	 * lifetime via the ArraySharedPtr above). For 8-bit WAVs, the data
 	 * is converted once from unsigned WAV PCM to signed s16 and stored
 	 * in hw_pcm_s16_. PCM is mono because the HW mixer plays one voice

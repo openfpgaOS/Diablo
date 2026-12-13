@@ -232,7 +232,7 @@ bool SoundSample::Play(int numIterations)
 		/* Signed 16-bit mono PCM. Group-aware allocator tags the
 		 * voice as SFX before programming so group_vol[SFX] is
 		 * composed against the right volume on the very first sample. */
-		hw_handle_ = of_mixer_alloc_for_group_h(
+		hw_handle_ = of_mixer_alloc_immutable_for_group_h(
 		    OF_MIXER_GROUP_SFX, hw_pcm_ptr_, hw_sample_count_,
 		    hw_rate_, /*priority=*/0, volume);
 		if (hw_handle_ == OF_MIXER_HANDLE_INVALID)
@@ -338,15 +338,18 @@ int SoundSample::SetChunkStream(std::string filePath, bool isMp3, bool logErrors
 
 int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwBytes, bool isMp3)
 {
+#ifdef OPENFPGAOS
+	// A 16-bit effect can still reference the previous file_data_.
+	if (hw_handle_ != OF_MIXER_HANDLE_INVALID) {
+		of_mixer_stop_h(hw_handle_);
+		hw_handle_ = OF_MIXER_HANDLE_INVALID;
+	}
+#endif
 	isMp3_ = isMp3;
 	file_data_ = std::move(fileData);
 	file_data_size_ = dwBytes;
 
 #ifdef OPENFPGAOS
-	if (hw_handle_ != OF_MIXER_HANDLE_INVALID) {
-		of_mixer_stop_h(hw_handle_);
-		hw_handle_ = OF_MIXER_HANDLE_INVALID;
-	}
 	hw_pcm_ptr_ = nullptr;
 	hw_pcm_s16_.clear();
 	hw_sample_count_ = 0;
@@ -372,6 +375,7 @@ int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwB
 				hw_pcm_s16_.clear();
 				hw_pcm_ptr_ = pcm;
 			}
+			hw_pcm_ptr_ = of_mixer_publish_immutable_pcm(hw_pcm_ptr_, sampleCount);
 			hw_sample_count_ = sampleCount;
 			hw_rate_         = rate;
 			hw_handle_       = OF_MIXER_HANDLE_INVALID;

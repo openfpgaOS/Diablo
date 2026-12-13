@@ -1,4 +1,5 @@
 #include <SDL.h>
+#include "of.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -40,8 +41,64 @@ extern "C" int __wrap_usleep(useconds_t us)
 	return 0;
 }
 
+extern "C" void of_sdl_set_present_interval(unsigned);
+void pace_before_flip();
+static bool frozen;
+static unsigned snapshots;
+
+extern "C" unsigned of_time_us() { return static_cast<unsigned>(clockUs); }
+extern "C" void of_video_get_timing(of_video_timing_t *out)
+{
+	++snapshots;
+	*out = {};
+	if (!frozen) {
+		out->vblank_count = clockUs / 16667;
+		out->last_vblank_us = clockUs - clockUs % 16667;
+	}
+}
+
+static void TestPacing()
+{
+	for (const uint64_t base : { uint64_t { 0 }, uint64_t { 0xFFFFFFFF } * 16667 }) {
+		Reset(base + 2000);
+		pumpUs = 100;
+		of_sdl_set_present_interval(0);
+		snapshots = 0;
+		pace_before_flip();
+		CHECK(!snapshots && !pumps);
+		of_sdl_set_present_interval(1);
+		pace_before_flip();
+		CHECK(!pumps);
+		of_sdl_set_present_interval(1); // same mode must retain cadence
+		pace_before_flip();
+		CHECK(clockUs >= base + 17667 && clockUs < base + 17767);
+		of_sdl_set_present_interval(2);
+		const uint64_t start = clockUs;
+		pace_before_flip();
+		CHECK(clockUs == start);
+		pace_before_flip();
+		CHECK(clockUs >= base + 51001 && clockUs < base + 51101);
+	}
+	Reset(100);
+	pumpUs = 100;
+	of_sdl_set_present_interval(1);
+	frozen = true;
+	pace_before_flip(); // first submission clears the blanking guard
+	const uint64_t stoppedAt = clockUs;
+	pace_before_flip(); // next submission must time out
+	CHECK(clockUs - stoppedAt > 40000 && clockUs - stoppedAt < 41000);
+	const unsigned n = pumps;
+	pace_before_flip();
+	CHECK(pumps == n);
+	frozen = false;
+	pace_before_flip();
+	pace_before_flip();
+	CHECK(pumps > n);
+}
+
 int main()
 {
+	TestPacing();
 	Reset();
 	SDL_Delay(0);
 	CHECK(pumps == 1 && sleeps == 0);

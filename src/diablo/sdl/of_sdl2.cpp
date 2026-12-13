@@ -670,32 +670,30 @@ extern "C" void of_perf_add_audio_us(unsigned us) {
 }
 #endif
 
-/* [of] Frame pacing on scanout vblanks (30 fps cap).
- *
- * of_video_flip() is a non-blocking mailbox flip: the newest queued buffer is
- * shown at the next vsync (or at once if the request lands in the vertical
- * blanking lines), and an older queued one is dropped. Without a limiter
- * (DevilutionX's VerticalSync mode does not limit on this backend) frames
- * that take 20-45 ms are shown for 1, 2 or 3 vblanks in an irregular
- * pattern. Here a frame is queued only once the next vsync is at least
- * OF_PACE_VBLANKS after the vsync that showed the previous frame, and never
- * inside the first OF_PACE_BLANK_US after a vsync, so it is always shown at
- * the next vsync: every frame that finishes in time is shown for exactly two
- * 60 Hz vblanks. A late frame is queued at the first safe moment (at most
- * OF_PACE_BLANK_US extra). The wait keeps the audio ring fed and gives up
- * after OF_PACE_TIMEOUT_US, so a frozen vblank counter (Pocket system menu, a
- * kernel without the timing service, which reports 0) can never stall the
- * game; pacing pauses while the counter does not advance and resumes when it
- * does. */
-#define OF_PACE_VBLANKS     2u
+/* Frame Rate Control chooses mailbox submission (0), the next refresh
+ * (1), or the original two-refresh cadence (2). Keep the blanking guard
+ * for paced modes so a new submission cannot replace the previous frame
+ * during the same blank. A stopped scanout clock must never block the menu. */
+static unsigned g_pace_interval = 2;
 #define OF_PACE_BLANK_US    1000u
 #define OF_PACE_TIMEOUT_US  40000u
 static uint32_t g_pace_last_shown_vb;
 static bool g_pace_have_last;
 static bool g_pace_disabled;
 static uint32_t g_pace_frozen_vb;
-/* noinline: keeps the wait visible as its own function in cycle profiles. */
-__attribute__((noinline)) static void pace_before_flip(void) {
+extern "C" void of_sdl_set_present_interval(unsigned vblanks)
+{
+	if (vblanks == g_pace_interval)
+		return;
+	g_pace_interval = vblanks;
+	g_pace_have_last = false;
+	g_pace_disabled = false;
+}
+
+/* Keep the actual wait visible in cycle profiles and host regressions. */
+__attribute__((noinline)) void pace_before_flip(void) {
+	if (g_pace_interval == 0)
+		return;
 	of_video_timing_t t;
 	of_video_get_timing(&t);
 	if (g_pace_disabled) {
@@ -709,7 +707,7 @@ __attribute__((noinline)) static void pace_before_flip(void) {
 		const uint32_t now = of_time_us();
 		const bool in_blank = static_cast<uint32_t>(now - static_cast<uint32_t>(t.last_vblank_us)) < OF_PACE_BLANK_US;
 		const bool due = !g_pace_have_last
-		    || static_cast<int32_t>(t.vblank_count + 1u - (g_pace_last_shown_vb + OF_PACE_VBLANKS)) >= 0;
+		    || static_cast<int32_t>(t.vblank_count + 1u - (g_pace_last_shown_vb + g_pace_interval)) >= 0;
 		if (due && !in_blank)
 			break;
 		if (now - start > OF_PACE_TIMEOUT_US) {
@@ -796,13 +794,15 @@ static void present_screen(void) {
 	of_video_flip();
 #else
 	{
-		static unsigned perf_frames, perf_flip_us;
+		static unsigned perf_frames, perf_pace_us, perf_flip_us;
 		static unsigned perf_window_start_ms;
 		static bool perf_window_started;
 		const unsigned t0 = of_time_us();
 		pace_before_flip();
+		const unsigned after_pace = of_time_us();
+		perf_pace_us += after_pace - t0;
 		of_video_flip();
-		perf_flip_us += of_time_us() - t0;
+		perf_flip_us += of_time_us() - after_pace;
 		perf_frames++;
 		const unsigned now_ms = of_time_ms();
 		if (!perf_window_started) {
@@ -815,7 +815,7 @@ static void present_screen(void) {
 			const unsigned logic = g_perf_logic_n ? g_perf_logic_us_acc / g_perf_logic_n : 0;
 			const unsigned mix = g_perf_audio_us_acc / perf_frames;
 			printf("[of] perf: fps=%u.%u draw=%u.%ums logic=%u.%ums mix=%u.%ums "
-			    "max(draw/logic/pump)=%u.%u/%u.%u/%u.%ums flip=%u.%ums aud=%dms gap=%ums\n",
+			    "max(draw/logic/pump)=%u.%u/%u.%u/%u.%ums pace=%u.%ums flip=%u.%ums aud=%dms gap=%ums\n",
 			    (perf_frames * 1000u) / span,
 			    ((perf_frames * 10000u) / span) % 10u,
 			    draw / 1000u, (draw / 100u) % 10u,
@@ -824,12 +824,14 @@ static void present_screen(void) {
 			    g_perf_draw_max_us / 1000u, (g_perf_draw_max_us / 100u) % 10u,
 			    g_perf_logic_max_us / 1000u, (g_perf_logic_max_us / 100u) % 10u,
 			    g_perf_audio_max_us / 1000u, (g_perf_audio_max_us / 100u) % 10u,
+			    perf_pace_us / perf_frames / 1000u, (perf_pace_us / perf_frames / 100u) % 10u,
 			    perf_flip_us / perf_frames / 1000u,
 			    (perf_flip_us / perf_frames / 100u) % 10u,
 			    g_perf_aud_min_pairs >= 0 ? g_perf_aud_min_pairs / 48 : -1,
 			    of_svid_zero_fill_samples / 22u);
 			of_svid_zero_fill_samples = 0;
 			perf_frames = 0;
+			perf_pace_us = 0;
 			perf_flip_us = 0;
 			g_perf_draw_us_acc = 0;
 			g_perf_draw_n = 0;

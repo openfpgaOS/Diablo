@@ -328,6 +328,14 @@ struct of_services_table {
      * dock/undock happens at runtime, so re-check across frames.
      * Always 1 on console targets (MiSTer). */
     int       (*input_is_docked)(void);
+
+    /* Optional immutable mono PCM playback. The read-ahead grant lasts
+     * for one voice binding. Publication returns a playback alias only. */
+    uint64_t  (*mixer_alloc_immutable_for_group_h)(int group,
+                   const uint8_t *pcm_s16, uint32_t sample_count,
+                   uint32_t sample_rate, int priority, int volume);
+    const uint8_t *(*mixer_publish_immutable_pcm)(const uint8_t *pcm_s16,
+                                                  uint32_t sample_count);
 };
 
 #ifndef OF_PC

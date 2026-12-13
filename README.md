@@ -114,6 +114,14 @@ lose progress made since the last save-and-exit.
 - Save in game via **Start → Save Game**. Ten single-player slots are available.
 - Options changed in **Start → Options** persist the same way.
 
+### Frame rate
+
+In **Options → Graphics → Frame Rate Control**, **Vertical Sync** allows one
+frame per refresh (up to 60 FPS at 60 Hz). **Limit FPS** restores the previous
+two-refresh cadence (up to 30 FPS at 60 Hz). **None** submits as soon as a
+frame is ready. Scanout still runs at the display rate, so newer frames can
+replace queued ones in this mode.
+
 ## Tips for new players
 
 - **Potions are on the shoulders for a reason.** Keep your belt stocked;
@@ -167,7 +175,7 @@ and run the resulting image on the Pocket. The serial console prints a
 `[of] perf:` line every two seconds: FPS, average render/movie decode time
 (`draw`), average game tick time (`logic`), total audio-pump time per presented
 frame (`mix`), worst individual draw/tick/pump duration (`max(draw/logic/pump)`),
-average buffer-flip time (`flip`), minimum buffered audio (`aud`), and movie
+average pacing wait (`pace`), buffer-flip time (`flip`), minimum buffered audio (`aud`), and movie
 silence inserted because decoded audio was unavailable (`gap`). Times are
 elapsed milliseconds; draw/logic can include audio pumps, so the timings
 overlap and should not be added together. Logic ticks and presented frames

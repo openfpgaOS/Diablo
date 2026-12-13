@@ -533,6 +533,39 @@ static inline uint32_t of_mixer_poll_ended_h(of_mixer_handle_t *out_handles,
 
 #endif /* OF_PC */
 
+/* Optional load-time step for long-lived signed mono PCM. Call once after
+ * decoding and pass the returned pointer to the immutable allocator below.
+ * Keep the original pointer for free(). Older systems return it unchanged
+ * and continue to flush at play time. Counts are in 16-bit samples. */
+static inline const uint8_t *
+of_mixer_publish_immutable_pcm(const uint8_t *pcm_s16, uint32_t sample_count) {
+#ifndef OF_PC
+    if (OF_SVC_HAS_FIELD(mixer_publish_immutable_pcm) && OF_SVC->mixer_publish_immutable_pcm)
+        return OF_SVC->mixer_publish_immutable_pcm(pcm_s16, sample_count);
+#else
+    (void)sample_count;
+#endif
+    return pcm_s16;
+}
+
+/* Like of_mixer_alloc_for_group_h, with permission to read ahead for this
+ * playback only. Keep the samples unchanged until every voice using them
+ * stops. After editing, publish again or pass the original cached pointer.
+ * Use the ordinary allocator for rings and any live-updated PCM. */
+static inline of_mixer_handle_t
+of_mixer_alloc_immutable_for_group_h(int group, const uint8_t *pcm_s16,
+                                     uint32_t sample_count, uint32_t sample_rate,
+                                     int priority, int volume) {
+#ifndef OF_PC
+    if (OF_SVC_HAS_FIELD(mixer_alloc_immutable_for_group_h) &&
+        OF_SVC->mixer_alloc_immutable_for_group_h)
+        return OF_SVC->mixer_alloc_immutable_for_group_h(group, pcm_s16, sample_count,
+                                                         sample_rate, priority, volume);
+#endif
+    return of_mixer_alloc_for_group_h(group, pcm_s16, sample_count, sample_rate,
+                                      priority, volume);
+}
+
 #ifdef __cplusplus
 }
 #endif

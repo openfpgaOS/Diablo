@@ -26,6 +26,7 @@
 
 #ifdef OPENFPGAOS
 extern "C" void of_sdl_set_screen_palette_is_render(int enabled);
+extern "C" void of_sdl_set_present_interval(unsigned vblanks);
 #endif
 
 namespace devilution {
@@ -83,6 +84,11 @@ bool CanRenderDirectlyToOutputSurface()
  */
 void LimitFrameRate()
 {
+#ifdef OPENFPGAOS
+	// The active display already paces on scanout. Keep the idle limiter.
+	if (gbActive)
+		return;
+#endif
 	static FrameLimiter limiter;
 	const uint32_t interval = *sgOptions.Graphics.frameRateControl == FrameRateControl::CPUSleep && refreshDelay > 0
 	    ? static_cast<uint32_t>(refreshDelay)
@@ -239,6 +245,11 @@ void RenderPresent()
 	}
 
 #ifndef USE_SDL1
+#ifdef OPENFPGAOS
+	const auto control = *sgOptions.Graphics.frameRateControl;
+	of_sdl_set_present_interval(control == FrameRateControl::None ? 0
+	    : control == FrameRateControl::VerticalSync ? 1 : 2);
+#endif
 	if (renderer != nullptr) {
 		if (SDL_UpdateTexture(texture.get(), nullptr, surface->pixels, surface->pitch) <= -1) { // pitch is 2560
 			ErrSdl();
