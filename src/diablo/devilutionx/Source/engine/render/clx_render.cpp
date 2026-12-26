@@ -19,6 +19,9 @@
 #include "utils/attributes.h"
 #include "utils/clx_decode.hpp"
 #include "utils/static_vector.hpp"
+#ifdef OPENFPGAOS
+#include "engine/render/of_blit.hpp"
+#endif
 
 #ifdef DEBUG_CLX
 #include <fmt/format.h>
@@ -327,7 +330,7 @@ void GetOutline(ClxSprite sprite, OutlinePixels &result) // NOLINT(readability-f
 						for (unsigned i = 0; i < w; ++i) {
 							const auto color = static_cast<uint8_t>(src[i]);
 							if (color == 0) {
-								if (!prevZero) ++solidRunAbove->back().second;
+								// [of] A black pixel is not part of the figure, also not the first one after a coloured pixel.
 								prevZero = true;
 							} else {
 								if (prevZero) solidRunAbove->emplace_back(x + i, x + i);
@@ -409,6 +412,12 @@ void UpdateOutlinePixelsCache(ClxSprite sprite)
 template <bool SkipColorIndexZero>
 void RenderClxOutline(const Surface &out, Point position, ClxSprite sprite, uint8_t color)
 {
+#ifdef OPENFPGAOS
+	if (BlitSceneActive) {
+		BlitOutline(position, sprite, color, SkipColorIndexZero);
+		return;
+	}
+#endif
 	UpdateOutlinePixelsCache<SkipColorIndexZero>(sprite);
 	--position.x;
 	position.y -= sprite.height();
@@ -439,9 +448,17 @@ void ClxApplyTrans(ClxSprite sprite, const uint8_t *trn)
 			*dst = trn[*dst];
 			dst++;
 		} else {
-			val = GetClxOpaquePixelsWidth(val);
-			remaining -= val;
-			while (val-- > 0) {
+			unsigned width = GetClxOpaquePixelsWidth(val);
+			remaining -= width;
+			for (; width >= 4; width -= 4) {
+				const uint8_t a = trn[dst[0]], b = trn[dst[1]], c = trn[dst[2]], d = trn[dst[3]];
+				dst[0] = a;
+				dst[1] = b;
+				dst[2] = c;
+				dst[3] = d;
+				dst += 4;
+			}
+			for (; width != 0; --width) {
 				*dst = trn[*dst];
 				dst++;
 			}
@@ -583,23 +600,38 @@ std::string ClxDescribe(ClxSprite clx)
 }
 #endif // DEBUG_CLX
 
+#ifdef OPENFPGAOS
+/* [of] While the scene is drawn, its sprites go to the blitter (of_blit.hpp). */
+#define OF_BLIT_CLX(trn, blended)              \
+	if (BlitSceneActive) {                     \
+		BlitClx(position, clx, trn, blended);  \
+		return;                                \
+	}
+#else
+#define OF_BLIT_CLX(trn, blended)
+#endif
+
 void ClxDraw(const Surface &out, Point position, ClxSprite clx)
 {
+	OF_BLIT_CLX(nullptr, false)
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitDirect {});
 }
 
 void ClxDrawTRN(const Surface &out, Point position, ClxSprite clx, const uint8_t *trn)
 {
+	OF_BLIT_CLX(trn, false)
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitWithMap { trn });
 }
 
 void ClxDrawBlended(const Surface &out, Point position, ClxSprite clx)
 {
+	OF_BLIT_CLX(nullptr, true)
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitBlended {});
 }
 
 void ClxDrawBlendedTRN(const Surface &out, Point position, ClxSprite clx, const uint8_t *trn)
 {
+	OF_BLIT_CLX(trn, true)
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitBlendedWithMap { trn });
 }
 

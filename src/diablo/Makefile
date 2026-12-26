@@ -20,6 +20,17 @@ OUT      := $(ROOT)/build/$(TARGET)/$(APP)
 RUNTIME  := $(ROOT)/runtime
 GAME_ASSETS = $(wildcard *.dat *.bin *.cfg)
 
+# PGO=1 (default): use the execution profile in pgo/. LTO=1 (default): link-time optimization. PGO_TRAIN=1: count
+# every branch and print the counters at the end of a timedemo. See pgo/README.txt.
+PGO       ?= 1
+LTO       ?= 1
+PGO_TRAIN ?= 0
+ELF       := app.elf
+ifeq ($(PGO_TRAIN),1)
+OBJDIR    := $(ROOT)/.obj/$(APP)-train
+ELF       := $(OBJDIR)/app.elf
+endif
+
 # ── Toolchain ────────────────────────────────────────────────────────
 # Prefer xPack's riscv-none-elf- (the containerized toolchain, and the only
 # common bare-metal prefix that ships libstdc++/libsupc++ for C++); fall back
@@ -126,6 +137,7 @@ CRT  := $(MUSL)/lib/crt1.o $(MUSL)/lib/crti.o $(MUSL)/lib/crtn.o
 # DevilutionX core set: everything under Source/ except network, discord,
 # console-specific platforms, the SDL1 backport TU, the Aulib sound files
 # (NOSOUND uses *_stubs.cpp instead), and the smacker movie decoder.
+# Sorted: the link order decides the code layout, so every checkout builds the same program.
 DX_SRCS := $(shell find $(DX)/Source -name '*.cpp' \
     -not -path '*/discord/*' \
     -not -path '*/platform/android/*' -not -path '*/platform/ctr/*' \
@@ -135,7 +147,7 @@ DX_SRCS := $(shell find $(DX)/Source -name '*.cpp' \
     -not -name 'protocol_zt.cpp' -not -name 'zerotier_native.cpp' -not -name 'zerotier_lwip.cpp' \
     -not -name 'sdl2_to_1_2_backports.cpp' \
     -not -name 'effects_stubs.cpp' -not -name 'sound_stubs.cpp' \
-    -not -name 'restrict.cpp')
+    -not -name 'restrict.cpp' | LC_ALL=C sort)
 
 FMT_SRCS  := $(TP)/fmt/src/format.cc
 MPQ_SRCS  := $(wildcard $(TP)/libmpq/libmpq/*.c)
@@ -155,6 +167,9 @@ LOC_C     := $(CURDIR)/platform/of_libc_compat.c $(CURDIR)/platform/zlib_bzip2_s
              $(CURDIR)/platform/of_platform.c $(CURDIR)/platform/of_mpq_prefetch.c $(SDK)/of_init.c
 ifeq ($(GPU),1)
   LOC_C   += $(CURDIR)/platform/of_gpu_bridge.c
+endif
+ifeq ($(PGO_TRAIN),1)
+  LOC_C   += $(CURDIR)/platform/pgo_train.c
 endif
 
 # ── Object mapping (mirror tree under OBJDIR; flatten the source root) ──
@@ -192,7 +207,7 @@ HOT_SRCS := \
     $(CURDIR)/sdl/of_aulib.cpp $(CURDIR)/sdl/of_sdl2.cpp \
     $(DX)/Source/engine/render/dun_render.cpp $(DX)/Source/engine/render/clx_render.cpp \
     $(DX)/Source/engine/render/scrollrt.cpp $(DX)/Source/engine/render/text_render.cpp \
-    $(DX)/Source/engine/render/primitive_render.cpp \
+    $(DX)/Source/engine/render/primitive_render.cpp $(DX)/Source/engine/render/of_blit.cpp \
     $(DX)/Source/engine/palette.cpp $(DX)/Source/lighting.cpp \
     $(TP)/bzip2/decompress.c $(TP)/bzip2/huffman.c $(TP)/libmpq/libmpq/explode.c \
     $(TP)/libmpq/libmpq/huffman.c $(TP)/libmpq/libmpq/wave.c \
@@ -211,12 +226,43 @@ endif
 $(call obj,$(TP)/libsmackerdec/src/SmackerDecoder.cpp): CXXFLAGS += -O3
 $(call obj,$(TP)/libsmackerdec/src/BitReader.cpp): CXXFLAGS += -O3
 
+# ── Execution profile and link-time optimization ─────────────────────
+# GCC mixes the source path and the name of the object file into the profile IDs. The compile rule below therefore
+# runs in $(ROOT) with relative paths and gives each object the made-up name PGO_KEY + path (-dumpdir), so training
+# and use agree and a build does not depend on where the tree lies. A function that has changed since the training
+# is compiled without its profile, with a warning.
+PGO_DIR := $(CURDIR)/pgo
+PGO_KEY := /diablo-profile/
+PGO_OPT :=
+ifeq ($(PGO_TRAIN),1)
+PGO_OPT := -fprofile-generate -fprofile-info-section=gcov_info -fprofile-update=single
+LDFLAGS += -Wl,--wrap=exit
+LIBS    := -Wl,--start-group $(shell $(CXX) $(ARCH) -print-file-name=libgcov.a) -lc -lm $(LIBSTDCXX) $(LIBSUPCXX) $(LIBGCC) -Wl,--end-group
+$(call obj,$(CURDIR)/platform/pgo_train.c): PGO_OPT :=
+else
+ifeq ($(LTO),1)
+PGO_OPT := -flto=auto
+LDFLAGS += -O2 -flto=auto
+endif
+ifeq ($(PGO),1)
+PGO_OBJS := $(foreach o,$(ALL_OBJS),$(if $(wildcard $(PGO_DIR)$(PGO_KEY)$(o:$(OBJDIR)/%.o=%.gcda)),$(o)))
+ifneq ($(PGO_OBJS),)
+# Code counts as hot from a millionth of the largest counter on. The unpacking loops at the start fill the counters:
+# with GCC's defaults the drawing code would be compiled for size.
+PGO_HOT := --param=hot-bb-count-fraction=1000000 --param=hot-bb-count-ws-permille=999
+LDFLAGS += -fprofile-use -Wno-error=coverage-mismatch $(PGO_HOT)
+$(PGO_OBJS): PGO_OPT += -fprofile-use=$(PGO_DIR) -fprofile-correction -Wno-error=coverage-mismatch $(PGO_HOT)
+$(PGO_OBJS): $(OBJDIR)/%.o: $(PGO_DIR)$(PGO_KEY)%.gcda
+endif
+endif
+endif
+
 .DEFAULT_GOAL := all
 
 # A Makefile prerequisite alone does not catch command-line flag changes.
 # Snapshot the global flags before target-specific additions, and keep the
 # stamp's mtime stable when unchanged so normal builds remain incremental.
-BUILD_CONFIG := $(CC) $(CFLAGS) $(CXX) $(CXXFLAGS) $(HOT_OPT) $(LDFLAGS) $(LIBS) $(CRT) $(ALL_OBJS)
+BUILD_CONFIG := $(CC) $(CFLAGS) $(CXX) $(CXXFLAGS) $(HOT_OPT) $(PGO_OPT) $(LDFLAGS) $(LIBS) $(CRT) $(ALL_OBJS) $(PGO_OBJS)
 shell_quote = '$(subst ','"'"',$(1))'
 $(OBJDIR)/build-config: FORCE_BUILD_CONFIG
 	@mkdir -p $(dir $@)
@@ -225,15 +271,19 @@ $(OBJDIR)/build-config: FORCE_BUILD_CONFIG
 .PHONY: FORCE_BUILD_CONFIG
 FORCE_BUILD_CONFIG:
 
+rel      = $(subst $(ROOT)/,,$(1))
+OBJ_NAME = -dumpdir $(PGO_KEY)$(dir $*) -MF $(@:.o=.d)
+
 # Generic compile rule: the object's stem (everything between $(OBJDIR)/ and
 # .o) is the source path relative to $(ROOT), so $(ROOT)/% is the source and
 # also the prerequisite (so edits trigger rebuilds).
 $(OBJDIR)/%.o: $(ROOT)/% $(CURDIR)/Makefile $(OBJDIR)/build-config
 	@mkdir -p $(dir $@)
-	@case "$<" in \
-	  *.cpp|*.cc) echo "CXX $*"; $(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ "$<" ;; \
-	  *.c)        echo "CC  $*"; $(CC)  $(CFLAGS)  -MMD -MP -c -o $@ "$<" ;; \
+	@cd $(ROOT) && case "$<" in \
+	  *.cpp|*.cc) echo "CXX $*"; $(CXX) $(call rel,$(CXXFLAGS)) $(PGO_OPT) $(OBJ_NAME) -MMD -MP -c -o $@ "$*" ;; \
+	  *.c)        echo "CC  $*"; $(CC)  $(call rel,$(CFLAGS))  $(PGO_OPT) $(OBJ_NAME) -MMD -MP -c -o $@ "$*" ;; \
 	esac
+	@sed -i -E 's#(^|[[:space:]])src/#\1$(ROOT)/src/#g' $(@:.o=.d)
 
 # ── Container build guard (mirrors sdk.mk) — CONTAINERIZED BY DEFAULT ──
 # Diablo is the ONE game repo that can't reuse the shared openfpgaos-firmware
@@ -257,8 +307,8 @@ export SDK_IMG        ?= openfpgaos-diablo
 export SDK_DOCKERFILE ?= $(ROOT)/tools/docker/Dockerfile.diablo
 ifeq ($(USE_SDK_CONTAINER)_$(OF_SDK_IN_CONTAINER),1_)
 
-app.elf: SDK_FORCE
-	@bash $(SDK_CONTAINER) make app.elf
+$(ELF): SDK_FORCE
+	@bash $(SDK_CONTAINER) make $(ELF)
 SDK_FORCE:
 .PHONY: SDK_FORCE
 
@@ -266,7 +316,7 @@ else
 
 # SDK refreshes replace these archives/startup objects without touching game
 # sources. Relink against them even when all compilation units are unchanged.
-app.elf: $(ALL_OBJS) $(OBJDIR)/build-config $(CRT) $(MUSL)/lib/libc.a $(MUSL)/lib/libm.a $(LIBSTDCXX) $(LIBSUPCXX) $(LIBGCC)
+$(ELF): $(ALL_OBJS) $(OBJDIR)/build-config $(CRT) $(MUSL)/lib/libc.a $(MUSL)/lib/libm.a $(LIBSTDCXX) $(LIBSUPCXX) $(LIBGCC)
 	@echo "LD  $@ ($(words $(ALL_OBJS)) objects)"
 	$(CXX) $(LDFLAGS) -o $@ $(CRT) $(ALL_OBJS) $(LIBS)
 	@$(SIZE) $@ 2>/dev/null || true

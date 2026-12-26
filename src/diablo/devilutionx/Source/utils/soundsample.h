@@ -144,7 +144,7 @@ private:
 	 * in hw_pcm_s16_. PCM is mono because the HW mixer plays one voice
 	 * per channel; stereo WAVs fall through to the Aulib SW path. */
 	const uint8_t  *hw_pcm_ptr_   = nullptr;
-	std::vector<int16_t> hw_pcm_s16_;
+	std::unique_ptr<uint32_t[]> hw_pcm_s16_; /* two samples in each word */
 	uint32_t        hw_sample_count_ = 0;
 	uint32_t        hw_rate_       = 0;
 	of_mixer_handle_t hw_handle_ = OF_MIXER_HANDLE_INVALID;

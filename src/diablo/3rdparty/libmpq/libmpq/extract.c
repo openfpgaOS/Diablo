@@ -135,6 +135,12 @@ int32_t libmpq__decompress_pkzip(uint8_t *in_buf, uint32_t in_size, uint8_t *wor
 	int32_t tb = 0;
 	pkzip_data_s info;
 
+	/* nearly all blocks: complete, with binary literals. */
+	if ((tb = libmpq__explode_fast(in_buf, in_size, out_buf, out_size)) >= 0) {
+		return tb;
+	}
+	tb = 0;
+
 	/* cleanup. */
 	memset(work_buf, 0, sizeof(pkzip_cmp_s));
 
@@ -206,6 +212,12 @@ int32_t libmpq__decompress_bzip2(uint8_t *in_buf, uint32_t in_size, uint8_t *wor
 	int32_t result = 0;
 	int32_t tb     = 0;
 	bz_stream strm;
+
+	/* nearly all sectors: one complete block. */
+	if ((tb = libmpq__bunzip_fast(in_buf, in_size, out_buf, out_size)) >= 0) {
+		return tb;
+	}
+	tb = 0;
 
 	/* initialize the bzlib decompression (arena-backed, see above). */
 	libmpq__bz_arena_used = 0;

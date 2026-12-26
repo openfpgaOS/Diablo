@@ -83,6 +83,14 @@ extern int32_t libmpq__decompress_bzip2(
 	uint32_t	out_size
 );
 
+/* one complete bzip2 sector from memory to memory, or -1 if it needs the library. */
+extern int32_t libmpq__bunzip_fast(
+	const uint8_t	*in,
+	uint32_t	in_size,
+	uint8_t		*out,
+	uint32_t	out_size
+);
+
 /* decompression using wave. (1 channel) */
 extern int32_t libmpq__decompress_wave_mono(
 	uint8_t		*in_buf,

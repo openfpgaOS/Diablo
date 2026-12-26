@@ -9,6 +9,7 @@
 #include <cstdint>
 #ifdef OPENFPGAOS
 #include <cstring>
+#include <iterator>
 #endif
 
 #include <function_ref.hpp>
@@ -19,6 +20,298 @@
 
 namespace devilution {
 namespace {
+
+#ifdef OPENFPGAOS
+
+/* [of] The A* search of the original (below), laid out for this CPU. It visits the same tiles in the same order and
+ * finds the same paths, including the paths it does not find because it runs out of nodes.
+ *
+ * - TileInfo has one word per tile: the answer of posOk and the node. posOk only reads state that a search does not
+ *   change, so one answer per search is enough. The word also holds the number of the search, so nothing needs clearing.
+ * - The frontier is the same list in the same order, sorted by f when a node is added. A node whose costs shrink later
+ *   keeps its place. Steps[] has the nodes whose f is larger than that of all nodes before them. A new node always goes
+ *   in front of one of these (or to the end), so a few compares replace the walk along the list.
+ * - A diagonal step needs two of the four straight neighbours of a tile: those are looked up once per tile. */
+
+constexpr unsigned MaxPathNodes = 300;
+constexpr uint16_t NoNode = 0;
+constexpr unsigned FirstNode = 2; // the original uses two nodes as heads of its lists
+
+struct PathNode {
+	uint8_t f;
+	uint8_t h;
+	uint8_t g;
+	uint8_t numChildren;
+	int16_t x;
+	int16_t y;
+	uint16_t parent;
+	uint16_t next;
+	uint16_t prev;
+	uint16_t children[8];
+	bool visited;
+
+	[[nodiscard]] Point position() const
+	{
+		return Point { x, y };
+	}
+};
+static_assert(sizeof(PathNode) == 32);
+
+PathNode Nodes[MaxPathNodes];
+unsigned NumNodes;
+
+uint32_t TileInfo[MAXDUNX][MAXDUNY]; // number of the search << 11 | flags | node
+uint32_t SearchNumber;
+constexpr unsigned SearchShift = 11;
+constexpr uint32_t PosKnown = 1U << 10;
+constexpr uint32_t PosIsOk = 1U << 9;
+constexpr uint32_t NodeMask = (1U << 9) - 1;
+static_assert(MaxPathNodes <= NodeMask);
+
+uint16_t FrontierHead;
+uint16_t FrontierTail;
+uint16_t Steps[256]; // the last one is the head of the frontier
+unsigned NumSteps;
+
+void AddStep(unsigned at, uint16_t node)
+{
+	for (unsigned i = NumSteps; i > at; --i)
+		Steps[i] = Steps[i - 1];
+	Steps[at] = node;
+	++NumSteps;
+}
+
+/** Finds the steps from `node` up to the next one that is known; `below` is the f of the step before, `last` the largest f possible there. */
+void FindSteps(unsigned at, uint16_t node, int below, int last)
+{
+	const uint16_t end = at != 0 ? Steps[at - 1] : NoNode;
+	for (; node != end && below < last; node = Nodes[node].next) {
+		if (Nodes[node].f > below) {
+			below = Nodes[node].f;
+			AddStep(at, node);
+		}
+	}
+}
+
+/** Puts a node in front of the first one with the same or a larger f. */
+void AddToFrontier(uint16_t index)
+{
+	PathNode &node = Nodes[index];
+	const uint8_t f = node.f;
+	unsigned at = NumSteps;
+	while (at != 0 && Nodes[Steps[at - 1]].f < f)
+		--at;
+	const uint16_t next = at != 0 ? Steps[at - 1] : NoNode;
+	uint16_t &back = next != NoNode ? Nodes[next].prev : FrontierTail;
+	node.next = next;
+	node.prev = back;
+	(back != NoNode ? Nodes[back].next : FrontierHead) = index;
+	back = index;
+	if (next != NoNode && Nodes[next].f == f)
+		Steps[at - 1] = index;
+	else
+		AddStep(at, index);
+}
+
+/** Takes the first node off the frontier and marks it as visited. */
+uint16_t NextFromFrontier()
+{
+	const uint16_t index = FrontierHead;
+	if (index == NoNode)
+		return NoNode;
+	PathNode &node = Nodes[index];
+	node.visited = true;
+	FrontierHead = node.next;
+	(FrontierHead != NoNode ? Nodes[FrontierHead].prev : FrontierTail) = NoNode;
+	--NumSteps;
+	FindSteps(NumSteps, FrontierHead, -1, node.f);
+	return index;
+}
+
+/** Sets f of a node. On the frontier it stays where it is. */
+void SetTotalCost(uint16_t index, uint8_t f)
+{
+	PathNode &node = Nodes[index];
+	const uint8_t old = node.f;
+	node.f = f;
+	if (node.visited || f == old)
+		return;
+	if (f > old) { // only when the 8-bit sum has passed 255
+		NumSteps = 0;
+		FindSteps(0, FrontierHead, -1, 255);
+		return;
+	}
+	for (unsigned at = NumSteps; at-- != 0;) {
+		if (Steps[at] != index)
+			continue;
+		--NumSteps;
+		for (unsigned i = at; i < NumSteps; ++i)
+			Steps[i] = Steps[i + 1];
+		FindSteps(at, index, at < NumSteps ? Nodes[Steps[at]].f : -1, old);
+		return;
+	}
+}
+
+/** Twice the length of a step to a neighbour, 3 stands for 2 * sqrt(2). */
+int StepCost(Point from, Point to)
+{
+	return from.x == to.x || from.y == to.y ? 2 : 3;
+}
+
+/** A visited node has become cheaper: passes that on to the nodes behind it. */
+void UpdateCosts(uint16_t first)
+{
+	static uint16_t stack[2 * MaxPathNodes];
+	unsigned size = 0;
+	stack[size++] = first;
+	while (size != 0) {
+		const uint16_t index = stack[--size];
+		const PathNode &from = Nodes[index];
+		for (unsigned i = 0; i < from.numChildren; ++i) {
+			const uint16_t child = from.children[i];
+			PathNode &to = Nodes[child];
+			const int g = from.g + StepCost(from.position(), to.position());
+			if (g < to.g && path_solid_pieces(from.position(), to.position())) {
+				to.parent = index;
+				to.g = static_cast<uint8_t>(g);
+				SetTotalCost(child, static_cast<uint8_t>(to.g + to.h));
+				if (size < std::size(stack))
+					stack[size++] = child;
+			}
+		}
+	}
+}
+
+/** Heuristic: estimated cost of the way. */
+int GetHeuristicCost(Point startPosition, Point destinationPosition)
+{
+	return 2 * startPosition.ManhattanDistance(destinationPosition);
+}
+
+uint16_t AddNode(uint16_t parent, Point position, int g, Point destination)
+{
+	const auto index = static_cast<uint16_t>(NumNodes++);
+	PathNode &node = Nodes[index];
+	node.h = static_cast<uint8_t>(GetHeuristicCost(position, destination));
+	node.g = static_cast<uint8_t>(g);
+	node.f = static_cast<uint8_t>(g + node.h);
+	node.numChildren = 0;
+	node.x = static_cast<int16_t>(position.x);
+	node.y = static_cast<int16_t>(position.y);
+	node.parent = parent;
+	node.visited = false;
+	AddToFrontier(index);
+	return index;
+}
+
+/** A step in the order of PathDirs. */
+struct Step {
+	int8_t x;
+	int8_t y;
+	uint8_t cost;   // twice the length, 3 stands for 2 * sqrt(2)
+	uint8_t passes; // the straight neighbours a diagonal step passes: 1 = x - 1, 2 = x + 1, 4 = y - 1, 8 = y + 1
+	int16_t offset; // in arrays with one element per tile
+};
+constexpr Step PathSteps[8] = {
+	{ -1, -1, 3, 1 | 4, -MAXDUNY - 1 },
+	{ -1, 1, 3, 1 | 8, -MAXDUNY + 1 },
+	{ 1, -1, 3, 2 | 4, MAXDUNY - 1 },
+	{ 1, 1, 3, 2 | 8, MAXDUNY + 1 },
+	{ -1, 0, 2, 0, -MAXDUNY },
+	{ 0, -1, 2, 0, -1 },
+	{ 1, 0, 2, 0, MAXDUNY },
+	{ 0, 1, 2, 0, 1 },
+};
+
+unsigned SolidNeighbours(Point position, bool inside)
+{
+	if (inside) {
+		const uint16_t *piece = &dPiece[position.x][position.y];
+		const auto solid = [piece](int offset) { return HasAnyOf(SOLData[piece[offset]], TileProperties::Solid); };
+		return (solid(-MAXDUNY) ? 1 : 0) | (solid(MAXDUNY) ? 2 : 0) | (solid(-1) ? 4 : 0) | (solid(1) ? 8 : 0);
+	}
+	return (IsTileNotSolid(position + Displacement { -1, 0 }) ? 0 : 1)
+	    | (IsTileNotSolid(position + Displacement { 1, 0 }) ? 0 : 2)
+	    | (IsTileNotSolid(position + Displacement { 0, -1 }) ? 0 : 4)
+	    | (IsTileNotSolid(position + Displacement { 0, 1 }) ? 0 : 8);
+}
+
+/** Tries a step in every direction. Returns false if there are no nodes left. */
+bool VisitNeighbours(tl::function_ref<bool(Point)> posOk, uint16_t index, Point destination)
+{
+	PathNode &from = Nodes[index];
+	const Point position = from.position();
+	const bool inside = position.x >= 1 && position.x < MAXDUNX - 1 && position.y >= 1 && position.y < MAXDUNY - 1;
+	uint32_t *const here = inside ? &TileInfo[position.x][position.y] : nullptr;
+	const uint32_t search = SearchNumber << SearchShift;
+	const unsigned solid = SolidNeighbours(position, inside);
+	uint16_t *child = from.children;
+	for (const Step &step : PathSteps) {
+		const Point tile = position + Displacement { step.x, step.y };
+		uint32_t outside = 0;
+		uint32_t *info = &outside;
+		uint32_t state = search;
+		if (inside || InDungeonBounds(tile)) {
+			info = inside ? here + step.offset : &TileInfo[tile.x][tile.y];
+			if (((*info ^ search) >> SearchShift) == 0)
+				state = *info;
+		} else {
+			for (unsigned i = FirstNode; i < NumNodes; ++i) {
+				if (Nodes[i].position() == tile)
+					state |= i;
+			}
+		}
+		if ((state & PosKnown) == 0) {
+			state |= PosKnown | (posOk(tile) ? PosIsOk : 0);
+			*info = state;
+		}
+		const bool ok = (state & PosIsOk) != 0;
+		if (ok ? (solid & step.passes) != 0 : tile != destination)
+			continue;
+		const int g = from.g + step.cost;
+		uint16_t node = state & NodeMask;
+		if (node == NoNode) {
+			if (NumNodes >= MaxPathNodes)
+				return false;
+			node = AddNode(index, tile, g, destination);
+			*info = state | node;
+			*child++ = node;
+			continue;
+		}
+		*child++ = node;
+		PathNode &to = Nodes[node];
+		if (g < to.g && (ok || path_solid_pieces(position, tile))) {
+			to.parent = index;
+			to.g = static_cast<uint8_t>(g);
+			SetTotalCost(node, static_cast<uint8_t>(to.g + to.h));
+			if (to.visited) {
+				from.numChildren = static_cast<uint8_t>(child - from.children);
+				UpdateCosts(node);
+			}
+		}
+	}
+	from.numChildren = static_cast<uint8_t>(child - from.children);
+	return true;
+}
+
+/**
+ * Returns a number representing the direction from a starting tile to a neighbouring tile.
+ *
+ * Used in the pathfinding code, each step direction is assigned a number like this:
+ *       dx
+ *     -1 0 1
+ *     +-----
+ *   -1|5 1 6
+ * dy 0|2 0 3
+ *    1|8 4 7
+ */
+int8_t GetPathDirection(Point startPosition, Point destinationPosition)
+{
+	constexpr int8_t PathDirections[9] = { 5, 1, 6, 2, 0, 3, 8, 4, 7 };
+	return PathDirections[3 * (destinationPosition.y - startPosition.y) + 4 + destinationPosition.x - startPosition.x];
+}
+
+#else
 
 constexpr size_t MaxPathNodes = 300;
 
@@ -57,69 +350,12 @@ PathNode PathNodes[MaxPathNodes];
 /** A linked list of the A* frontier, sorted by distance */
 PathNode *Path2Nodes;
 
-#ifdef OPENFPGAOS
-/* [of] Position index for the frontier/visited lookups.
- *
- * GetNode1/GetNode2 used to walk the frontier and visited lists for every
- * neighbour of every expanded node, so a search that fails after expanding
- * all MaxPathNodes nodes costs on the order of a million cycles on the
- * 100 MHz rv32 core.  Every node in either list has a unique position (case 3
- * of ParentPath only creates a node when the position is in neither list), so
- * a position -> node table plus a per-node list tag answers both lookups with
- * the same result the list walk returns.  Entries carry a search generation,
- * so nothing needs clearing between searches.  Positions outside the table
- * fall back to the list walk. */
-enum : uint8_t { NodeInNoList, NodeOnFrontier, NodeVisited };
-uint32_t NodeIndexAt[MAXDUNX][MAXDUNY]; // (generation << 10) | node index
-/* [of] posOk memo for the current search: (generation << 1) | result. A
- * search evaluates the same tile from several neighbours; posOk only reads
- * dungeon/actor state that FindPath does not change, so within one search
- * the first answer is the answer. Matters most for unreachable targets
- * (a held click on a wall), which expand all MaxPathNodes nodes. */
-uint32_t PosOkMemo[MAXDUNX][MAXDUNY];
-uint8_t NodeList[MaxPathNodes];
-uint32_t SearchGeneration;
-
-bool NodeIndexable(Point position)
-{
-	return position.x >= 0 && position.x < MAXDUNX && position.y >= 0 && position.y < MAXDUNY;
-}
-
-void IndexNode(uint16_t index)
-{
-	const PathNode &node = PathNodes[index];
-	if (NodeIndexable(node.position()))
-		NodeIndexAt[node.x][node.y] = (SearchGeneration << 10) | index;
-}
-
-uint16_t IndexedNode(Point position, uint8_t list)
-{
-	const uint32_t entry = NodeIndexAt[position.x][position.y];
-	if ((entry >> 10) != SearchGeneration)
-		return PathNode::InvalidIndex;
-	const uint16_t index = entry & 0x3FF;
-	return NodeList[index] == list ? index : PathNode::InvalidIndex;
-}
-
-void StartSearchIndex()
-{
-	if (++SearchGeneration >= (1u << 22)) {
-		std::memset(NodeIndexAt, 0, sizeof(NodeIndexAt));
-		std::memset(PosOkMemo, 0, sizeof(PosOkMemo));
-		SearchGeneration = 1;
-	}
-}
-#endif
 
 /**
  * @brief return a node for a position on the frontier, or NULL if not found
  */
 uint16_t GetNode1(Point targetPosition)
 {
-#ifdef OPENFPGAOS
-	if (NodeIndexable(targetPosition))
-		return IndexedNode(targetPosition, NodeOnFrontier);
-#endif
 	uint16_t result = Path2Nodes->nextNodeIndex;
 	while (result != PathNode::InvalidIndex) {
 		if (PathNodes[result].position() == targetPosition)
@@ -134,9 +370,6 @@ uint16_t GetNode1(Point targetPosition)
  */
 void NextNode(uint16_t front)
 {
-#ifdef OPENFPGAOS
-	NodeList[front] = NodeOnFrontier;
-#endif
 	if (Path2Nodes->nextNodeIndex == PathNode::InvalidIndex) {
 		Path2Nodes->nextNodeIndex = front;
 		return;
@@ -161,10 +394,6 @@ PathNode *VisitedNodes;
  */
 uint16_t GetNode2(Point targetPosition)
 {
-#ifdef OPENFPGAOS
-	if (NodeIndexable(targetPosition))
-		return IndexedNode(targetPosition, NodeVisited);
-#endif
 	uint16_t result = VisitedNodes->nextNodeIndex;
 	while (result != PathNode::InvalidIndex) {
 		if (PathNodes[result].position() == targetPosition)
@@ -187,9 +416,6 @@ uint16_t GetNextPath()
 	Path2Nodes->nextNodeIndex = PathNodes[result].nextNodeIndex;
 	PathNodes[result].nextNodeIndex = VisitedNodes->nextNodeIndex;
 	VisitedNodes->nextNodeIndex = result;
-#ifdef OPENFPGAOS
-	NodeList[result] = NodeVisited;
-#endif
 	return result;
 }
 
@@ -204,9 +430,6 @@ uint16_t NewStep()
 		return PathNode::InvalidIndex;
 
 	PathNodes[gdwCurNodes] = {};
-#ifdef OPENFPGAOS
-	NodeList[gdwCurNodes] = NodeInNoList;
-#endif
 	return gdwCurNodes++;
 }
 
@@ -354,9 +577,6 @@ bool ParentPath(uint16_t pathIndex, Point candidatePosition, Point destinationPo
 			dxdy.f = nextG + dxdy.h;
 			dxdy.x = static_cast<int16_t>(candidatePosition.x);
 			dxdy.y = static_cast<int16_t>(candidatePosition.y);
-#ifdef OPENFPGAOS
-			IndexNode(dxdyIndex);
-#endif
 			// add it to the frontier
 			NextNode(dxdyIndex);
 			path.addChild(dxdyIndex);
@@ -375,22 +595,7 @@ bool GetPath(tl::function_ref<bool(Point)> posOk, uint16_t pathIndex, Point dest
 	for (Displacement dir : PathDirs) {
 		const PathNode &path = PathNodes[pathIndex];
 		const Point tile = path.position() + dir;
-#ifdef OPENFPGAOS
-		bool ok;
-		if (NodeIndexable(tile)) {
-			uint32_t &memo = PosOkMemo[tile.x][tile.y];
-			if ((memo >> 1) == SearchGeneration) {
-				ok = (memo & 1) != 0;
-			} else {
-				ok = posOk(tile);
-				memo = (SearchGeneration << 1) | (ok ? 1u : 0u);
-			}
-		} else {
-			ok = posOk(tile);
-		}
-#else
 		const bool ok = posOk(tile);
-#endif
 		if ((ok && path_solid_pieces(path.position(), tile)) || (!ok && tile == destination)) {
 			if (!ParentPath(pathIndex, tile, destination))
 				return false;
@@ -399,6 +604,8 @@ bool GetPath(tl::function_ref<bool(Point)> posOk, uint16_t pathIndex, Point dest
 
 	return true;
 }
+
+#endif // OPENFPGAOS
 
 } // namespace
 
@@ -457,6 +664,45 @@ bool IsTileOccupied(Point position)
 	return false;
 }
 
+#ifdef OPENFPGAOS
+
+int FindPath(tl::function_ref<bool(Point)> posOk, Point startPosition, Point destinationPosition, int8_t path[MaxPathLength])
+{
+	if (++SearchNumber >= (1U << (32 - SearchShift))) {
+		std::memset(TileInfo, 0, sizeof(TileInfo));
+		SearchNumber = 1;
+	}
+	NumNodes = FirstNode;
+	NumSteps = 0;
+	FrontierHead = FrontierTail = NoNode;
+	const uint16_t start = AddNode(NoNode, startPosition, 0, destinationPosition);
+	if (InDungeonBounds(startPosition))
+		TileInfo[startPosition.x][startPosition.y] = SearchNumber << SearchShift | start;
+
+	uint16_t index;
+	while ((index = NextFromFrontier()) != NoNode) {
+		if (Nodes[index].position() == destinationPosition) {
+			int8_t steps[MaxPathLength];
+			size_t length = 0;
+			for (; Nodes[index].parent != NoNode; index = Nodes[index].parent) {
+				if (length == MaxPathLength)
+					return 0;
+				steps[length++] = GetPathDirection(Nodes[Nodes[index].parent].position(), Nodes[index].position());
+			}
+			if (length == MaxPathLength)
+				return 0;
+			for (size_t i = 0; i < length; ++i)
+				path[i] = steps[length - i - 1];
+			return static_cast<int>(length);
+		}
+		if (!VisitNeighbours(posOk, index, destinationPosition))
+			return 0; // out of nodes
+	}
+	return 0; // no path
+}
+
+#else
+
 int FindPath(tl::function_ref<bool(Point)> posOk, Point startPosition, Point destinationPosition, int8_t path[MaxPathLength])
 {
 	/**
@@ -467,9 +713,6 @@ int FindPath(tl::function_ref<bool(Point)> posOk, Point startPosition, Point des
 
 	// clear all nodes, create root nodes for the visited/frontier linked lists
 	gdwCurNodes = 0;
-#ifdef OPENFPGAOS
-	StartSearchIndex();
-#endif
 	Path2Nodes = &PathNodes[NewStep()];
 	VisitedNodes = &PathNodes[NewStep()];
 	gdwCurPathStep = 0;
@@ -481,10 +724,6 @@ int FindPath(tl::function_ref<bool(Point)> posOk, Point startPosition, Point des
 	pathStart.h = GetHeuristicCost(startPosition, destinationPosition);
 	pathStart.g = 0;
 	Path2Nodes->nextNodeIndex = pathStartIndex;
-#ifdef OPENFPGAOS
-	NodeList[pathStartIndex] = NodeOnFrontier;
-	IndexNode(pathStartIndex);
-#endif
 	// A* search until we find (dx,dy) or fail
 	uint16_t nextNodeIndex;
 	while ((nextNodeIndex = GetNextPath()) != PathNode::InvalidIndex) {
@@ -513,6 +752,8 @@ int FindPath(tl::function_ref<bool(Point)> posOk, Point startPosition, Point des
 	// frontier is empty, no path!
 	return 0;
 }
+
+#endif // OPENFPGAOS
 
 bool path_solid_pieces(Point startPosition, Point destinationPosition)
 {

@@ -4,6 +4,9 @@
  * Implementation of functions for handling the engines color palette.
  */
 #include "engine/palette.h"
+#ifdef OPENFPGAOS
+#include "engine/render/of_blit.hpp"
+#endif
 
 #include <cstdint>
 
@@ -33,7 +36,7 @@ std::array<SDL_Color, 256> orig_palette;
 /**
  * @brief Lookup table for the average of two colors in `logical_palette`.
  */
-uint8_t paletteTransparencyLookup[256][256];
+alignas(256) uint8_t paletteTransparencyLookup[256][256];
 
 #if DEVILUTIONX_PALETTE_TRANSPARENCY_BLACK_16_LUT
 uint16_t paletteTransparencyLookupBlack16[65536];
@@ -51,25 +54,98 @@ void LoadGamma()
 	sgOptions.Graphics.gammaCorrection.SetValue(gammaValue - gammaValue % 5);
 }
 
-Uint8 FindBestMatchForColor(std::array<SDL_Color, 256> &palette, SDL_Color color, int skipFrom, int skipTo)
-{
-	Uint8 best;
-	Uint32 bestDiff = SDL_MAX_UINT32;
-	for (int i = 0; i < 256; i++) {
-		if (i >= skipFrom && i <= skipTo)
-			continue;
-		int diffr = palette[i].r - color.r;
-		int diffg = palette[i].g - color.g;
-		int diffb = palette[i].b - color.b;
-		Uint32 diff = diffr * diffr + diffg * diffg + diffb * diffb;
-
-		if (bestDiff > diff) {
-			best = i;
-			bestDiff = diff;
+/**
+ * @brief Finds the palette color closest to a given one (the first one if several are equally close).
+ *
+ * The colors are sorted by r + g + b. Two colors whose sums differ by d have a squared distance of
+ * at least d * d / 3, so the search walks away from the wanted sum in both directions and stops when
+ * nothing closer can follow. The result is the same as that of a comparison with every color.
+ */
+class NearestColor {
+public:
+	/** Colors from skipFrom to skipTo are never returned. */
+	NearestColor(const std::array<SDL_Color, 256> &palette, int skipFrom, int skipTo)
+	{
+		for (int i = 0; i < 256; i++) {
+			if (i < skipFrom || i > skipTo)
+				++begin_[Sum(palette[i])];
 		}
+		unsigned total = 0;
+		for (uint16_t &count : begin_) {
+			total += count;
+			count = total;
+		}
+		for (int i = 255; i >= 0; i--) {
+			if (i < skipFrom || i > skipTo) {
+				const SDL_Color &color = palette[i];
+				colors_[1 + --begin_[Sum(color)]] = Entry { static_cast<int16_t>(Sum(color)), color.r, color.g, color.b, static_cast<uint8_t>(i) };
+			}
+		}
+		// Sums that are farther away than any color end the search.
+		colors_[0] = Entry { -2000, 0, 0, 0, 0 };
+		colors_[total + 1] = Entry { 4000, 0, 0, 0, 0 };
+		last_ = &colors_[1];
 	}
-	return best;
-}
+
+	uint8_t Find(int r, int g, int b)
+	{
+		const int sum = r + g + b;
+		// Neighbors in the palette are similar: the previous result is a good first guess.
+		const Entry *best = last_;
+		uint32_t bestKey = Key(*best, r, g, b);
+		int limit = 3 * (bestKey >> 8);
+		const Entry *const start = &colors_[1 + begin_[sum]];
+		for (const Entry *entry = start;; ++entry) {
+			const int d = entry->sum - sum;
+			if (d * d > limit)
+				break;
+			const uint32_t key = Key(*entry, r, g, b);
+			if (key < bestKey) {
+				bestKey = key;
+				best = entry;
+				limit = 3 * (key >> 8);
+			}
+		}
+		for (const Entry *entry = start - 1;; --entry) {
+			const int d = sum - entry->sum;
+			if (d * d > limit)
+				break;
+			const uint32_t key = Key(*entry, r, g, b);
+			if (key < bestKey) {
+				bestKey = key;
+				best = entry;
+				limit = 3 * (key >> 8);
+			}
+		}
+		last_ = best;
+		return best->index;
+	}
+
+private:
+	struct Entry {
+		int16_t sum;
+		uint8_t r, g, b, index;
+	};
+
+	static unsigned Sum(const SDL_Color &color)
+	{
+		return static_cast<unsigned>(color.r) + color.g + color.b;
+	}
+
+	/** Squared distance, then palette index. */
+	static uint32_t Key(const Entry &entry, int r, int g, int b)
+	{
+		r -= entry.r;
+		g -= entry.g;
+		b -= entry.b;
+		return (static_cast<uint32_t>(r * r + g * g + b * b) << 8) | entry.index;
+	}
+
+	/** begin_[s]: number of colors with a sum below s. */
+	std::array<uint16_t, 3 * 255 + 1> begin_ {};
+	std::array<Entry, 256 + 2> colors_;
+	const Entry *last_;
+};
 
 /**
  * @brief Generate lookup table for transparency
@@ -86,26 +162,24 @@ Uint8 FindBestMatchForColor(std::array<SDL_Color, 256> &palette, SDL_Color color
  */
 void GenerateBlendedLookupTable(std::array<SDL_Color, 256> &palette, int skipFrom, int skipTo, int toUpdate = 256)
 {
+#ifdef OPENFPGAOS
+	BlitBlendTableChanged();
+#endif
+	NearestColor nearest { palette, skipFrom, skipTo };
 	for (int i = 0; i < 256; i++) {
-		for (int j = 0; j < 256; j++) {
-			if (i == j) { // No need to calculate transparency between 2 identical colors
-				paletteTransparencyLookup[i][j] = j;
-				continue;
-			}
-			if (i > j) { // Half the blends will be mirror identical ([i][j] is the same as [j][i]), so simply copy the existing combination.
-				paletteTransparencyLookup[i][j] = paletteTransparencyLookup[j][i];
-				continue;
-			}
+		paletteTransparencyLookup[i][i] = i; // No need to calculate transparency between 2 identical colors
+		for (int j = i + 1; j < 256; j++) {
 			if (i > toUpdate && j > toUpdate) {
 				continue;
 			}
 
-			SDL_Color blendedColor;
-			blendedColor.r = ((int)palette[i].r + (int)palette[j].r) / 2;
-			blendedColor.g = ((int)palette[i].g + (int)palette[j].g) / 2;
-			blendedColor.b = ((int)palette[i].b + (int)palette[j].b) / 2;
-			Uint8 best = FindBestMatchForColor(palette, blendedColor, skipFrom, skipTo);
+			const uint8_t best = nearest.Find(
+			    (palette[i].r + palette[j].r) / 2,
+			    (palette[i].g + palette[j].g) / 2,
+			    (palette[i].b + palette[j].b) / 2);
+			// Half the blends are mirror identical ([i][j] is the same as [j][i]).
 			paletteTransparencyLookup[i][j] = best;
+			paletteTransparencyLookup[j][i] = best;
 		}
 	}
 
@@ -133,6 +207,9 @@ void GenerateBlendedLookupTable(std::array<SDL_Color, 256> &palette, int skipFro
  */
 void CycleColors(int from, int to)
 {
+#ifdef OPENFPGAOS
+	BlitBlendTableChanged();
+#endif
 	std::rotate(system_palette.begin() + from, system_palette.begin() + from + 1, system_palette.begin() + to + 1);
 
 	for (auto &palette : paletteTransparencyLookup) {
@@ -149,6 +226,9 @@ void CycleColors(int from, int to)
  */
 void CycleColorsReverse(int from, int to)
 {
+#ifdef OPENFPGAOS
+	BlitBlendTableChanged();
+#endif
 	std::rotate(system_palette.begin() + from, system_palette.begin() + to, system_palette.begin() + to + 1);
 
 	for (auto &palette : paletteTransparencyLookup) {
@@ -413,21 +493,24 @@ void palette_update_hive()
 
 void palette_update_quest_palette(int n)
 {
+#ifdef OPENFPGAOS
+	BlitBlendTableChanged();
+#endif
 	int i = 32 - n;
 	logical_palette[i] = orig_palette[i];
 	ApplyGamma(system_palette, logical_palette, 32);
 	palette_update(0, 31);
 	// Update blended transparency, but only for the color that was updated
+	NearestColor nearest { logical_palette, 1, 31 };
 	for (int j = 0; j < 256; j++) {
 		if (i == j) { // No need to calculate transparency between 2 identical colors
 			paletteTransparencyLookup[i][j] = j;
 			continue;
 		}
-		SDL_Color blendedColor;
-		blendedColor.r = ((int)logical_palette[i].r + (int)logical_palette[j].r) / 2;
-		blendedColor.g = ((int)logical_palette[i].g + (int)logical_palette[j].g) / 2;
-		blendedColor.b = ((int)logical_palette[i].b + (int)logical_palette[j].b) / 2;
-		Uint8 best = FindBestMatchForColor(logical_palette, blendedColor, 1, 31);
+		const uint8_t best = nearest.Find(
+		    (logical_palette[i].r + logical_palette[j].r) / 2,
+		    (logical_palette[i].g + logical_palette[j].g) / 2,
+		    (logical_palette[i].b + logical_palette[j].b) / 2);
 		paletteTransparencyLookup[i][j] = paletteTransparencyLookup[j][i] = best;
 	}
 }

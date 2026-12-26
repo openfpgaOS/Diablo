@@ -1,9 +1,6 @@
 #include "utils/cel_to_clx.hpp"
 
 #include <cstdint>
-#include <cstring>
-
-#include <vector>
 
 #ifdef DEBUG_CEL_TO_CL2_SIZE
 #include <iomanip>
@@ -41,11 +38,9 @@ OwnedClxSpriteListOrSheet CelToClx(const uint8_t *data, size_t size, PointerOrVa
 	uint32_t numGroups = 1;
 	const uint32_t maybeNumFrames = LoadLE32(data);
 
-	std::vector<uint8_t> cl2Data;
-
 	// Most files become smaller with CL2. Allocate exactly enough bytes to avoid reallocation.
 	// The only file that becomes larger is data\hf_logo3.cel, by exactly 4445 bytes.
-	cl2Data.reserve(size + 4445);
+	ClxWriter cl2Data { size + 4445 };
 
 	// If it is a number of frames, then the last frame offset will be equal to the size of the file.
 	if (LoadLE32(&data[maybeNumFrames * 4 + 4]) != size) {
@@ -54,7 +49,7 @@ OwnedClxSpriteListOrSheet CelToClx(const uint8_t *data, size_t size, PointerOrVa
 		numGroups = maybeNumFrames / 4;
 		groupsHeaderSize = maybeNumFrames;
 		data += groupsHeaderSize;
-		cl2Data.resize(groupsHeaderSize);
+		cl2Data.AppendZeros(groupsHeaderSize);
 	}
 
 	for (size_t group = 0; group < numGroups; ++group) {
@@ -68,7 +63,7 @@ OwnedClxSpriteListOrSheet CelToClx(const uint8_t *data, size_t size, PointerOrVa
 
 		// CL2 header: frame count, frame offset for each frame, file size
 		const size_t cl2DataOffset = cl2Data.size();
-		cl2Data.resize(cl2Data.size() + 4 * (2 + static_cast<size_t>(numFrames)));
+		cl2Data.AppendZeros(4 * (2 + static_cast<size_t>(numFrames)));
 		WriteLE32(&cl2Data[cl2DataOffset], numFrames);
 
 		const uint8_t *srcEnd = &data[LoadLE32(&data[4])];
@@ -87,7 +82,7 @@ OwnedClxSpriteListOrSheet CelToClx(const uint8_t *data, size_t size, PointerOrVa
 
 			// CLX frame header.
 			const size_t frameHeaderPos = cl2Data.size();
-			cl2Data.resize(cl2Data.size() + ClxFrameHeaderSize);
+			cl2Data.AppendZeros(ClxFrameHeaderSize);
 			WriteLE16(&cl2Data[frameHeaderPos], ClxFrameHeaderSize);
 			WriteLE16(&cl2Data[frameHeaderPos + 2], frameWidth);
 
@@ -101,9 +96,9 @@ OwnedClxSpriteListOrSheet CelToClx(const uint8_t *data, size_t size, PointerOrVa
 						val = GetCelTransparentWidth(val);
 						transparentRunWidth += val;
 					} else {
-						AppendClxTransparentRun(transparentRunWidth, cl2Data);
+						cl2Data.AppendTransparentRun(transparentRunWidth);
 						transparentRunWidth = 0;
-						AppendClxPixelsOrFillRun(src, val, cl2Data);
+						cl2Data.AppendPixelsOrFillRun(src, val);
 						src += val;
 					}
 					remainingCelWidth -= val;
@@ -111,19 +106,17 @@ OwnedClxSpriteListOrSheet CelToClx(const uint8_t *data, size_t size, PointerOrVa
 				++frameHeight;
 			}
 			WriteLE16(&cl2Data[frameHeaderPos + 4], static_cast<uint16_t>(frameHeight));
-			AppendClxTransparentRun(transparentRunWidth, cl2Data);
+			cl2Data.AppendTransparentRun(transparentRunWidth);
 		}
 
 		WriteLE32(&cl2Data[cl2DataOffset + 4 * (1 + static_cast<size_t>(numFrames))], static_cast<uint32_t>(cl2Data.size() - cl2DataOffset));
 		data = srcEnd;
 	}
 
-	auto out = std::unique_ptr<uint8_t[]>(new uint8_t[cl2Data.size()]);
-	memcpy(&out[0], cl2Data.data(), cl2Data.size());
 #ifdef DEBUG_CEL_TO_CL2_SIZE
 	std::cout << "\t" << size << "\t" << cl2Data.size() << "\t" << std::setprecision(1) << std::fixed << (static_cast<int>(cl2Data.size()) - static_cast<int>(size)) / ((float)size) * 100 << "%" << std::endl;
 #endif
-	return OwnedClxSpriteListOrSheet { std::move(out), static_cast<uint16_t>(numGroups == 1 ? 0 : numGroups) };
+	return OwnedClxSpriteListOrSheet { cl2Data.Finish(), static_cast<uint16_t>(numGroups == 1 ? 0 : numGroups) };
 }
 
 } // namespace devilution

@@ -603,3 +603,214 @@ uint32_t libmpq__do_decompress_pkzip(uint8_t *work_buf, void *param) {
 	/* something failed, so return error. */
 	return LIBMPQ_PKZIP_CMP_ABORT;
 }
+
+/*
+ * Fast path: one whole block from memory to memory.
+ *
+ * The code above goes through a packed structure (every 32-bit field is four
+ * byte loads on a CPU without unaligned access), calls skip_bit() up to seven
+ * times per symbol, and clears 25 KB and builds its tables again for every
+ * 4 KB block.  This one keeps the bit buffer in a register, refills it 16 bits
+ * at a time, decodes a length or a distance with one table look-up, and writes
+ * straight into the caller's buffer.
+ *
+ * In the game's archive 88 percent of the repetitions are 2 to 4 bytes long
+ * and fewer than 1 percent overlap themselves, so those take a short way.
+ *
+ * Returns the number of bytes written, or -1 for everything that is not a
+ * complete, valid block with binary literals.  The caller then uses the code
+ * above, so results are the same in every case.
+ */
+
+/* Index: the 8 bits behind the "repetition" bit.  Number of bits << 8 | length,
+ * or just the number of the length code if its extra bits are not among them. */
+static uint16_t fast_len[256];
+
+/* Index: 8 bits.  Bits of the distance code << 12 | distance - 1 without its
+ * low bits.  Two low bits for repetitions of 2 bytes, else 4 to 6. */
+static uint16_t fast_dist2[256], fast_distn[256];
+static uint32_t fast_ready; /* low bits that fast_distn was made for */
+typedef uint16_t __attribute__((may_alias)) fast_u16;
+
+static void fast_tables(uint32_t low) {
+	uint32_t i, j;
+
+	for (i = 0; i < 16; i++) {
+		uint32_t n = pkzip_slen_bits[i], extra = pkzip_clen_bits[i];
+		for (j = pkzip_len_code[i]; j < 256; j += 1u << n) {
+			if (n + extra <= 8) {
+				uint32_t len = pkzip_len_base[i] + 2u + ((j >> n) & ((1u << extra) - 1u));
+				fast_len[j]  = (uint16_t)((1u + n + extra) << 8 | len);
+			} else {
+				fast_len[j] = (uint16_t)i;
+			}
+		}
+	}
+	for (i = 0; i < 64; i++) {
+		uint32_t n = pkzip_dist_bits[i];
+		for (j = pkzip_dist_code[i]; j < 256; j += 1u << n) {
+			fast_dist2[j] = (uint16_t)(n << 12 | i << 2);
+			fast_distn[j] = (uint16_t)(n << 12 | i << low);
+		}
+	}
+	fast_ready = low;
+}
+
+int32_t libmpq__explode_fast(const uint8_t *in, uint32_t in_size, uint8_t *out, uint32_t out_size) {
+	const uint8_t *p = in + 2, *const end = in + in_size, *const last = end - 1;
+	uint8_t *o = out, *const out_end = out + out_size;
+	uint32_t buf = 0, bits = 0, over = 0, low, low_mask;
+
+	if (__BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__) {
+		return -1;
+	}
+	if (in_size <= 4 || in[0] != LIBMPQ_PKZIP_CMP_BINARY || in[1] < 4 || in[1] > 6) {
+		return -1;
+	}
+	low      = in[1];
+	low_mask = (1u << low) - 1u;
+	if (fast_ready != low) {
+		fast_tables(low);
+	}
+	if ((uintptr_t)p & 1) {
+		buf  = *p++;
+		bits = 8;
+	}
+
+/* At least 16 valid bits.  Behind the end of the input the bits are zero, and
+ * `over` counts them. */
+#define FAST_NEED16()                                                       \
+	do {                                                                \
+		if (bits < 16) {                                            \
+			if (p < last) {                                     \
+				buf |= (uint32_t)*(const fast_u16 *)p << bits; \
+				p += 2;                                     \
+			} else {                                            \
+				if (p < end) {                              \
+					buf |= (uint32_t)*p++ << bits;      \
+					over += 8;                          \
+				} else {                                    \
+					over += 16;                         \
+				}                                           \
+				if (over > 48) {                            \
+					return -1;                          \
+				}                                           \
+			}                                                   \
+			bits += 16;                                         \
+		}                                                           \
+	} while (0)
+#define FAST_SKIP(n)                                                        \
+	do {                                                                \
+		buf >>= (n);                                                \
+		bits -= (n);                                                \
+	} while (0)
+
+	for (;;) {
+		uint32_t entry, n, len, dist;
+		const uint8_t *s;
+
+		FAST_NEED16();
+
+		/* literals, 9 bits each */
+		if (!(buf & 1)) {
+			if (o == out_end) {
+				return -1;
+			}
+			*o++ = (uint8_t)(buf >> 1);
+			FAST_SKIP(9);
+			continue;
+		}
+
+		/* length: 1 + up to 7 + up to 8 bits */
+		entry = fast_len[(buf >> 1) & 0xFF];
+		n     = entry >> 8;
+		len   = entry & 0xFF;
+		if (__builtin_expect(n == 0, 0)) {
+			uint32_t extra = pkzip_clen_bits[entry];
+			n = 1u + pkzip_slen_bits[entry];
+			FAST_SKIP(n);
+			len = pkzip_len_base[entry] + 2u + (buf & ((1u << extra) - 1u));
+			n   = extra;
+			if (len >= 0x207) {
+				FAST_SKIP(n);
+				break; /* end of the block */
+			}
+		}
+		FAST_SKIP(n);
+
+		/* distance: up to 8 + 6 bits */
+		FAST_NEED16();
+		if (len == 2) {
+			entry = fast_dist2[buf & 0xFF];
+			n     = entry >> 12;
+			FAST_SKIP(n);
+			dist = (entry & 0xFFF) | (buf & 3);
+			FAST_SKIP(2);
+			if (dist >= (uint32_t)(o - out) || out_end - o < 2) {
+				return -1;
+			}
+			s    = o - dist;
+			o[0] = s[-1];
+			o[1] = s[0];
+			o += 2;
+			continue;
+		}
+		entry = fast_distn[buf & 0xFF];
+		n     = entry >> 12;
+		FAST_SKIP(n);
+		dist = (entry & 0xFFF) | (buf & low_mask);
+		FAST_SKIP(low);
+		if (dist >= (uint32_t)(o - out)) {
+			return -1;
+		}
+		s = o - dist - 1;
+
+		if (__builtin_expect(len <= 4 && dist >= 3 && out_end - o >= 4, 1)) {
+			/* Always 4 bytes.  A byte too many is written again by the next symbol. */
+			uint8_t b0 = s[0], b1 = s[1], b2 = s[2], b3 = s[3];
+			o[0] = b0;
+			o[1] = b1;
+			o[2] = b2;
+			o[3] = b3;
+			o += len;
+			continue;
+		}
+
+		if (len > (uint32_t)(out_end - o)) {
+			return -1;
+		}
+		if (len >= 16 && dist >= len) {
+			memcpy(o, s, len);
+			o += len;
+		} else if (len >= 16 && dist == 0) {
+			memset(o, *s, len);
+			o += len;
+		} else {
+			for (; len >= 4; len -= 4) {
+				o[0] = s[0];
+				o[1] = s[1];
+				o[2] = s[2];
+				o[3] = s[3];
+				o += 4;
+				s += 4;
+			}
+			if (len & 2) {
+				o[0] = s[0];
+				o[1] = s[1];
+				o += 2;
+				s += 2;
+			}
+			if (len & 1) {
+				*o++ = *s;
+			}
+		}
+	}
+#undef FAST_NEED16
+#undef FAST_SKIP
+
+	/* more bits used than there were: cut off */
+	if (over > bits) {
+		return -1;
+	}
+	return (int32_t)(o - out);
+}

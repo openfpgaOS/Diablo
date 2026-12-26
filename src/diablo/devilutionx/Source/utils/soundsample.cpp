@@ -178,7 +178,7 @@ void SoundSample::Release()
 		hw_handle_ = OF_MIXER_HANDLE_INVALID;
 	}
 	hw_pcm_ptr_      = nullptr;
-	hw_pcm_s16_.clear();
+	hw_pcm_s16_ = nullptr;
 	hw_sample_count_ = 0;
 	hw_rate_         = 0;
 	hw_loop_         = false;
@@ -314,7 +314,7 @@ int SoundSample::SetChunkStream(std::string filePath, bool isMp3, bool logErrors
 		hw_handle_ = OF_MIXER_HANDLE_INVALID;
 	}
 	hw_pcm_ptr_ = nullptr;
-	hw_pcm_s16_.clear();
+	hw_pcm_s16_ = nullptr;
 	hw_sample_count_ = 0;
 	hw_rate_ = 0;
 #endif
@@ -351,7 +351,7 @@ int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwB
 
 #ifdef OPENFPGAOS
 	hw_pcm_ptr_ = nullptr;
-	hw_pcm_s16_.clear();
+	hw_pcm_s16_ = nullptr;
 	hw_sample_count_ = 0;
 	hw_rate_ = 0;
 	hw_loop_ = false;
@@ -367,12 +367,18 @@ int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwB
 		        static_cast<uint32_t>(file_data_size_),
 		        pcm, sampleCount, rate, bits)) {
 			if (bits == 8) {
-				hw_pcm_s16_.resize(sampleCount);
-				for (uint32_t i = 0; i < sampleCount; ++i)
-					hw_pcm_s16_[i] = static_cast<int16_t>((static_cast<int>(pcm[i]) - 128) << 8);
-				hw_pcm_ptr_ = reinterpret_cast<const uint8_t *>(hw_pcm_s16_.data());
+				/* Unsigned 8 bit to signed 16 bit, two samples per word. */
+				const uint32_t words = (sampleCount + 1) / 2;
+				hw_pcm_s16_.reset(new uint32_t[words]);
+				uint32_t *dst = hw_pcm_s16_.get();
+				const uint8_t *src = pcm;
+				for (uint32_t *const end = dst + sampleCount / 2; dst != end; ++dst, src += 2)
+					*dst = ((static_cast<uint32_t>(src[1]) << 24) | (static_cast<uint32_t>(src[0]) << 8)) ^ 0x80008000U;
+				if (sampleCount % 2 != 0)
+					*dst = (static_cast<uint32_t>(src[0]) << 8) ^ 0x8000U;
+				hw_pcm_ptr_ = reinterpret_cast<const uint8_t *>(hw_pcm_s16_.get());
 			} else {
-				hw_pcm_s16_.clear();
+				hw_pcm_s16_ = nullptr;
 				hw_pcm_ptr_ = pcm;
 			}
 			hw_pcm_ptr_ = of_mixer_publish_immutable_pcm(hw_pcm_ptr_, sampleCount);

@@ -34,6 +34,9 @@
 #include "engine/load_cel.hpp"
 #include "engine/load_file.hpp"
 #include "engine/random.hpp"
+#ifdef OPENFPGAOS
+#include "engine/render/of_blit.hpp"
+#endif
 #include "engine/render/clx_render.hpp"
 #include "engine/sound.h"
 #include "error.h"
@@ -2500,6 +2503,7 @@ void FreeGameMem()
 	// level allocates, so they never add to the loading peak.
 	if (OfReleaseLevelRenderCaches != nullptr)
 		OfReleaseLevelRenderCaches();
+	BlitLevelEnd();
 	if (OfReleasePanelCaches != nullptr)
 		OfReleasePanelCaches();
 #endif

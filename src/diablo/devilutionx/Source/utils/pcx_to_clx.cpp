@@ -6,7 +6,6 @@
 
 #include <array>
 #include <memory>
-#include <vector>
 
 #include <SDL_endian.h>
 
@@ -87,10 +86,9 @@ OptionalOwnedClxSpriteList PcxToClx(AssetHandle &handle, size_t fileSize, int nu
 	}
 
 	// CLX header: frame count, frame offset for each frame, file size
-	std::vector<uint8_t> cl2Data;
-	cl2Data.reserve(GetReservationSize(pixelDataSize));
-	cl2Data.resize(4 * (2 + static_cast<size_t>(numFrames)));
-	WriteLE32(cl2Data.data(), numFrames);
+	ClxWriter cl2Data { GetReservationSize(pixelDataSize) };
+	cl2Data.AppendZeros(4 * (2 + static_cast<size_t>(numFrames)));
+	WriteLE32(&cl2Data[0], numFrames);
 
 	// We process the PCX a whole frame at a time because the lines are reversed in CEL.
 	auto frameBuffer = std::unique_ptr<uint8_t[]>(new uint8_t[static_cast<size_t>(frameHeight) * width]);
@@ -101,7 +99,7 @@ OptionalOwnedClxSpriteList PcxToClx(AssetHandle &handle, size_t fileSize, int nu
 		WriteLE32(&cl2Data[4 * static_cast<size_t>(frame)], static_cast<uint32_t>(cl2Data.size()));
 
 		const size_t frameHeaderPos = cl2Data.size();
-		cl2Data.resize(cl2Data.size() + ClxFrameHeaderSize);
+		cl2Data.AppendZeros(ClxFrameHeaderSize);
 
 		// Frame header:
 		WriteLE16(&cl2Data[frameHeaderPos], ClxFrameHeaderSize);
@@ -133,29 +131,28 @@ OptionalOwnedClxSpriteList PcxToClx(AssetHandle &handle, size_t fileSize, int nu
 			// Process line:
 			const uint8_t *src = &frameBuffer[(frameHeight - (line + 1)) * width];
 			if (transparentColor) {
-				unsigned solidRunWidth = 0;
-				for (const uint8_t *srcEnd = src + width; src != srcEnd; ++src) {
-					if (*src == *transparentColor) {
-						if (solidRunWidth != 0) {
-							AppendClxPixelsOrFillRun(src - transparentRunWidth - solidRunWidth, solidRunWidth, cl2Data);
-							solidRunWidth = 0;
-						}
-						++transparentRunWidth;
-					} else {
-						AppendClxTransparentRun(transparentRunWidth, cl2Data);
-						transparentRunWidth = 0;
-						++solidRunWidth;
-					}
-				}
-				if (solidRunWidth != 0) {
-					AppendClxPixelsOrFillRun(src - solidRunWidth, solidRunWidth, cl2Data);
+				const uint8_t transparent = *transparentColor;
+				const uint8_t *const srcEnd = src + width;
+				while (src != srcEnd) {
+					const uint8_t *runBegin = src;
+					while (src != srcEnd && *src == transparent)
+						++src;
+					transparentRunWidth += static_cast<unsigned>(src - runBegin);
+					if (src == srcEnd)
+						break;
+					cl2Data.AppendTransparentRun(transparentRunWidth);
+					transparentRunWidth = 0;
+					runBegin = src;
+					while (src != srcEnd && *src != transparent)
+						++src;
+					cl2Data.AppendPixelsOrFillRun(runBegin, src - runBegin);
 				}
 			} else {
-				AppendClxPixelsOrFillRun(src, width, cl2Data);
+				cl2Data.AppendPixelsOrFillRun(src, width);
 			}
 			++line;
 		}
-		AppendClxTransparentRun(transparentRunWidth, cl2Data);
+		cl2Data.AppendTransparentRun(transparentRunWidth);
 	}
 	WriteLE32(&cl2Data[4 * (1 + static_cast<size_t>(numFrames))], static_cast<uint32_t>(cl2Data.size()));
 
@@ -179,12 +176,10 @@ OptionalOwnedClxSpriteList PcxToClx(AssetHandle &handle, size_t fileSize, int nu
 	frameBuffer = nullptr;
 	fileBuffer = nullptr;
 
-	auto out = std::unique_ptr<uint8_t[]>(new uint8_t[cl2Data.size()]);
-	memcpy(&out[0], cl2Data.data(), cl2Data.size());
 #ifdef DEBUG_PCX_TO_CL2_SIZE
 	std::cout << "\t" << pixelDataSize << "\t" << cl2Data.size() << "\t" << std::setprecision(1) << std::fixed << (static_cast<int>(cl2Data.size()) - static_cast<int>(pixelDataSize)) / ((float)pixelDataSize) * 100 << "%" << std::endl;
 #endif
-	return OwnedClxSpriteList { std::move(out) };
+	return OwnedClxSpriteList { cl2Data.Finish() };
 }
 
 } // namespace devilution

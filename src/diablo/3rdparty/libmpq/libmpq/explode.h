@@ -84,4 +84,7 @@ uint32_t libmpq__do_decompress_pkzip(
 	void		*param
 );
 
+/* one complete block from memory to memory, or -1 if it needs the function above. */
+int32_t libmpq__explode_fast(const uint8_t *in, uint32_t in_size, uint8_t *out, uint32_t out_size);
+
 #endif						/* _EXPLODE_H */

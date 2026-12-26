@@ -15,6 +15,9 @@
 #include "doom.h"
 #include "engine/backbuffer_state.hpp"
 #include "engine/dx.h"
+#ifdef OPENFPGAOS
+#include "engine/render/of_blit.hpp"
+#endif
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
 #include "engine/render/primitive_render.hpp"
@@ -553,6 +556,12 @@ void DrawCell(const Surface &out, Point tilePosition, Point targetBufferPosition
 	if ((SDL_GetModState() & KMOD_ALT) != 0)
 		transparency = false;
 #endif
+#ifdef OPENFPGAOS
+	if (BlitSceneActive) {
+		BlitCell(targetBufferPosition, levelPieceId, transparency, LightTableIndex);
+		return;
+	}
+#endif
 	const bool foliage = !TileHasAny(levelPieceId, TileProperties::Solid);
 
 	const auto getFirstTileMaskLeft = [=](TileType tile) -> MaskType {
@@ -661,6 +670,12 @@ void DrawFloor(const Surface &out, Point tilePosition, Point targetBufferPositio
 #endif
 
 	const uint16_t levelPieceId = dPiece[tilePosition.x][tilePosition.y];
+#ifdef OPENFPGAOS
+	if (BlitSceneActive) {
+		BlitFloor(targetBufferPosition, levelPieceId, LightTableIndex);
+		return;
+	}
+#endif
 	{
 		const LevelCelBlock levelCelBlock { DPieceMicros[levelPieceId].mt[0] };
 		if (levelCelBlock.hasValue()) {
@@ -1129,8 +1144,14 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	DunRenderStats.clear();
 #endif
 
+#ifdef OPENFPGAOS
+	BlitBeginScene(out);
+#endif
 	DrawFloor(out, position, Point {} + offset, rows, columns);
 	DrawTileContent(out, position, Point {} + offset, rows, columns);
+#ifdef OPENFPGAOS
+	BlitEndScene();
+#endif
 
 	if (*sgOptions.Graphics.zoom) {
 		Zoom(fullOut.subregionY(0, gnViewportHeight));
