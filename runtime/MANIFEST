@@ -1,3 +1,12 @@
+# Pocket release 2026-12-26 (openfpgaOS core 1.1.0, OS 1.1.0):
+# pocket/os.bin, ap_core.sof (os25) and the os20, os25, os30 images. CPU and GPU run at
+# 95 MHz, the SDRAM at 142.5 MHz (FASTPATH=1 SDRAM_142=1). They carry the boot code
+# from the same firmware build as os.bin; pair them only with each other. The logic
+# passes every timing check; the memory pins do not on paper, their clock phase was
+# measured on a Pocket. os20 seed 31, setup +0.017 ns; os25 seed 31, +0.173 ns; os30 seed 1, +0.135 ns.
+# pocket/os20b.rbf_r is os20 with the sprite blitter (BLIT2D=1; seed 77, +0.025 ns). Diablo runs on this one.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
 # Pocket release 2026-12-12 (openfpgaOS core 1.0.0, source 07c39cc, SDK 1.0.0):
 # pocket/os.bin (OS 1.0.0), ap_core.sof (os25) and the os20, os25, os30 images. All run
 # the CPU, GPU and SDRAM at 95 MHz, pass every timing check and carry the boot
@@ -33,10 +42,11 @@
 769c01d5b16c190a9d7745264e5072e4  ./bank.ofsf
 dbbe04bfc0291c709b3e8792c788feec  ./mister/openfpgaOS.rbf
 1e267263ade2594c2e84973a3231c779  ./mister/os.bin
-fefa843d135f27890a7c7bcbae607101  ./pocket/ap_core.sof
+17ba093097d1d902a05c5c8b0bb665ca  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-069d5ad5ca01dbdb2e2a61deb301d085  ./pocket/os.bin
-4a47852ad32e9b314225176b407b1cc1  ./pocket/os20.rbf_r
-fa4544c7928e9ca2b6db0280f174e2a5  ./pocket/os25.rbf_r
+3acbfef16b12c614d446639589819654  ./pocket/os.bin
+5fcc71e686c053bdcb646bdf7bc308b3  ./pocket/os20.rbf_r
+d1645ee7bba6693f2b5e8bf99c057f3c  ./pocket/os20b.rbf_r
+2c65246a6d88c08fe0c125bbc66e1cab  ./pocket/os25.rbf_r
 3a960eeb817d8bd4e4f7d789e29e7f20  ./pocket/os25zf.rbf_r
-6039fdfd079b018f60dcf0d75b0dda99  ./pocket/os30.rbf_r
+5df55785c16430ca262f6c1ea3fc4085  ./pocket/os30.rbf_r
