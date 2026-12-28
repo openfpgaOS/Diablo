@@ -1,3 +1,14 @@
+# Pocket release 2026-12-28 (openfpgaOS core 1.1.1, OS 1.1.1):
+# pocket/os.bin, ap_core.sof (os25) and these images. They carry the boot code from
+# the same firmware build as os.bin; pair them only with each other.
+# os20: CPU/memory 95/158.3 MHz, seed 67, setup +0.045 ns, worst hold +0.022 ns
+# os20b: CPU/memory 95/158.3 MHz, seed 36, setup +0.012 ns, worst hold +0.044 ns (sprite blitter)
+# os25: CPU/memory 100/160 MHz, seed 37, setup +0.008 ns, worst hold +0.092 ns
+# os30: CPU/memory 95/158.3 MHz, seed 6, setup +0.085 ns, worst hold +0.045 ns
+# The logic passes every timing check. The memory pins do not on paper: their clock
+# phase was measured on one Pocket at 158.3 MHz and is carried over to 160 MHz.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
 # Pocket release 2026-12-26 (openfpgaOS core 1.1.0, OS 1.1.0):
 # pocket/os.bin, ap_core.sof (os25) and the os20, os25, os30 images. CPU and GPU run at
 # 95 MHz, the SDRAM at 142.5 MHz (FASTPATH=1 SDRAM_142=1). They carry the boot code
@@ -42,11 +53,11 @@
 769c01d5b16c190a9d7745264e5072e4  ./bank.ofsf
 dbbe04bfc0291c709b3e8792c788feec  ./mister/openfpgaOS.rbf
 1e267263ade2594c2e84973a3231c779  ./mister/os.bin
-17ba093097d1d902a05c5c8b0bb665ca  ./pocket/ap_core.sof
+6172231880aea40defe028815ec77d3b  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-3acbfef16b12c614d446639589819654  ./pocket/os.bin
-5fcc71e686c053bdcb646bdf7bc308b3  ./pocket/os20.rbf_r
-d1645ee7bba6693f2b5e8bf99c057f3c  ./pocket/os20b.rbf_r
-2c65246a6d88c08fe0c125bbc66e1cab  ./pocket/os25.rbf_r
+93c3c14121c9909373314fee5d8fc264  ./pocket/os.bin
+d4bdad074e07b3edff23418e3cc28741  ./pocket/os20.rbf_r
+105f817f54a6d40d8616ab3c640ba9d8  ./pocket/os20b.rbf_r
+46a2c470e16851b819e2e1d03e20b190  ./pocket/os25.rbf_r
 3a960eeb817d8bd4e4f7d789e29e7f20  ./pocket/os25zf.rbf_r
-5df55785c16430ca262f6c1ea3fc4085  ./pocket/os30.rbf_r
+1325de9b0a32bac662653d65b390e884  ./pocket/os30.rbf_r
