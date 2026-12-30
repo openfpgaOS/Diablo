@@ -1,3 +1,16 @@
+# Pocket release 2026-12-29 (openfpgaOS core 1.1.2, OS 1.1.2):
+# pocket/os.bin, ap_core.sof (os25) and these images. They carry the boot code from
+# the same firmware build as os.bin; pair them only with each other.
+# os20: CPU/memory 95/158.3 MHz, seed 67, setup +0.045 ns, worst hold +0.022 ns
+# os20b: CPU/memory 95/158.3 MHz, seed 36, setup +0.012 ns, worst hold +0.044 ns (sprite blitter)
+# os25: CPU/memory 100/160 MHz, seed 37, setup +0.008 ns, worst hold +0.092 ns
+# os30: CPU/memory 95/158.3 MHz, seed 6, setup +0.085 ns, worst hold +0.045 ns
+# The images are the layouts of 1.1.1 with a new boot ROM and nothing else changed.
+# They refuse an os.bin that does not belong to them.
+# The logic passes every timing check. The memory pins do not on paper: their clock
+# phase was measured on one Pocket at 158.3 MHz and is carried over to 160 MHz.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
 # Pocket release 2026-12-28 (openfpgaOS core 1.1.1, OS 1.1.1):
 # pocket/os.bin, ap_core.sof (os25) and these images. They carry the boot code from
 # the same firmware build as os.bin; pair them only with each other.
@@ -53,11 +66,11 @@
 769c01d5b16c190a9d7745264e5072e4  ./bank.ofsf
 dbbe04bfc0291c709b3e8792c788feec  ./mister/openfpgaOS.rbf
 1e267263ade2594c2e84973a3231c779  ./mister/os.bin
-6172231880aea40defe028815ec77d3b  ./pocket/ap_core.sof
+c65c24df2166781b365f31bce237d3f3  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-93c3c14121c9909373314fee5d8fc264  ./pocket/os.bin
-d4bdad074e07b3edff23418e3cc28741  ./pocket/os20.rbf_r
-105f817f54a6d40d8616ab3c640ba9d8  ./pocket/os20b.rbf_r
-46a2c470e16851b819e2e1d03e20b190  ./pocket/os25.rbf_r
+30df81c2ac471c0d9e0f939f3d0b8995  ./pocket/os.bin
+56fec46d49977f1243afa85cd1534ed8  ./pocket/os20.rbf_r
+7e1ea161a0bf7e61ebe4bdc21ff2d73a  ./pocket/os20b.rbf_r
+453d38bc9254c579fccd06a6884fcf8f  ./pocket/os25.rbf_r
 3a960eeb817d8bd4e4f7d789e29e7f20  ./pocket/os25zf.rbf_r
-1325de9b0a32bac662653d65b390e884  ./pocket/os30.rbf_r
+90e79eb6ccb93e8146d8de7be4a6630a  ./pocket/os30.rbf_r
