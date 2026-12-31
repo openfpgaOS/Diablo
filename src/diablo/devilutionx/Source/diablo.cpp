@@ -1482,7 +1482,7 @@ void TimeoutCursor(bool bTimeout)
 			sgnTimeoutCurs = pcurs;
 			multi_net_ping();
 			InfoString = {};
-			AddPanelString(_("-- Network timeout --"));
+			AddPanelString(_("-- Connection lost --"));
 			AddPanelString(_("-- Waiting for players --"));
 			NewCursor(CURSOR_HOURGLASS);
 			RedrawEverything();

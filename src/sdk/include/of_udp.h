@@ -5,7 +5,8 @@
 //------------------------------------------------------------------------------
 
 /*
- * of_udp.h -- UDP over Wi-Fi, through a ChisLink on the link port
+ * of_udp.h -- UDP over the link port: over Wi-Fi through a ChisLink, or between Pockets
+ * over a link cable or GBA wireless adapters
  *
  * The OS moves the packets in the background; sending and receiving only touch
  * queues.  The ChisLink has to know the Wi-Fi's name and password already.
@@ -58,6 +59,25 @@ typedef struct of_wifi_info {
 } of_wifi_info_t;
 
 #include "of_services.h"     /* without a table, as on a PC, all of this fails politely */
+
+/* For of_wifi().  Let the player choose, and use that number from then on or
+ * OF_NET_ANY, which keeps the choice.  Without a choice, OF_NET_ANY looks for a
+ * ChisLink first, then for the others.
+ *   Cable, wireless: OF_WIFI_ON after three seconds even if nobody else is there
+ *   yet, so that this one can host.  Everything works as on a small network of its
+ *   own.  OF_WIFI_NO_ADAPTER: no wireless adapter, or no Pocket on the cable yet. */
+enum {
+    OF_NET_ASK      = 0,        /* only the state */
+    OF_NET_ANY      = 1,
+    OF_NET_CHISLINK = 2,
+    OF_NET_CABLE    = 3,        /* OF_WIFI_UNSUPPORTED if the core cannot do it */
+    OF_NET_WIRELESS = 4,
+    OF_NET_FOUND    = 5,        /* asks what is on the port, and changes nothing.  Returns
+                                 * OF_NET_CHISLINK, _CABLE or _WIRELESS, 0 for nothing, -1
+                                 * if it is not known.  The OS looked at boot.  Good for the
+                                 * first choice in a menu: a cable cannot always be seen,
+                                 * and a ChisLink may still wake up. */
+};
 
 /* Never waits.  want = 1 turns the Wi-Fi on.  Returns the state. */
 static inline int of_wifi(int want, of_wifi_info_t *out)

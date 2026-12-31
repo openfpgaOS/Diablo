@@ -17,7 +17,7 @@ const char *ConnectionNames[] {
 	"ZeroTier",
 	N_("Client-Server (TCP)"),
 	N_("Offline"),
-	N_("Wi-Fi (ChisLink)"),
+	N_("ChisLink (Wi-Fi)"), // and the other two, see SelconnSelect()
 };
 
 namespace {
@@ -31,6 +31,47 @@ GameData *selconn_GameData;
 #ifdef OPENFPGAOS
 /** When the wait for the Wi-Fi began, or 0. */
 uint32_t WifiWaitStart = 0;
+
+/** What can be on the link port. The values in the list go on after SELCONN_UDP. */
+struct LinkKind {
+	const char *name;
+	const char *needs;
+	const char *looking;
+	const char *missing;
+	const char *joining;
+	const char *failed;
+};
+constexpr LinkKind LinkKinds[] {
+	{ N_("ChisLink (Wi-Fi)"),
+	    N_("A ChisLink that knows your Wi-Fi. For consoles, and PCs with the bridge."),
+	    N_("Looking for the ChisLink..."),
+	    N_("There is no ChisLink on the link port."),
+	    N_("Joining the Wi-Fi. This can take a minute, and a Bluetooth controller is off until then."),
+	    N_("The ChisLink did not get into the Wi-Fi.") },
+	{ N_("Link cable"),
+	    N_("A Game Boy Advance link cable between two Pockets. Choose this on both."),
+	    N_("Looking for the other Pocket..."),
+	    N_("Something else than a link cable is on the link port."),
+	    N_("Connecting to the other Pocket..."),
+	    N_("The other Pocket did not answer.") },
+	{ N_("Wireless adapter"),
+	    N_("A Game Boy Advance Wireless Adapter on each Pocket. Choose this on all of them."),
+	    N_("Looking for the wireless adapter..."),
+	    N_("There is no wireless adapter on the link port."),
+	    N_("Looking for other Pockets..."),
+	    N_("The wireless adapter did not connect.") },
+};
+constexpr int LinkKindCount = sizeof(LinkKinds) / sizeof(LinkKinds[0]);
+/** The chosen one, and its row in the list. */
+int Link = 0;
+int LinkRow = 0;
+/** Until the player has chosen, what the OS found on the link port is offered. */
+bool LinkChosen = false;
+
+bool IsLink(int value)
+{
+	return value >= SELCONN_UDP && value < SELCONN_UDP + LinkKindCount;
+}
 #endif
 
 std::vector<std::unique_ptr<UiListItem>> vecConnItems;
@@ -55,7 +96,8 @@ void SelconnLoad()
 #endif
 #endif
 #ifdef OPENFPGAOS
-	vecConnItems.push_back(std::make_unique<UiListItem>(_(ConnectionNames[SELCONN_UDP]), SELCONN_UDP));
+	for (int i = 0; i < LinkKindCount; i++)
+		vecConnItems.push_back(std::make_unique<UiListItem>(_(LinkKinds[i].name), SELCONN_UDP + i));
 #endif
 	vecConnItems.push_back(std::make_unique<UiListItem>(_(ConnectionNames[SELCONN_LOOPBACK]), SELCONN_LOOPBACK));
 
@@ -96,7 +138,15 @@ void SelconnLoad()
 	SDL_Rect rect10 = { (Sint16)(uiPosition.x + 454), (Sint16)(uiPosition.y + 427), 144, 35 };
 	vecSelConnDlg.push_back(std::make_unique<UiArtTextButton>(_("Cancel"), &UiFocusNavigationEsc, rect10, UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::FontSize30 | UiFlags::ColorUiGold));
 
-	UiInitList(SelconnFocus, SelconnSelect, SelconnEsc, vecSelConnDlg, true);
+	size_t row = 0;
+#ifdef OPENFPGAOS
+	const int found = LinkChosen ? OF_NET_CHISLINK + Link : of_wifi(OF_NET_FOUND, nullptr);
+	for (size_t i = 0; i < vecConnItems.size(); i++) {
+		if (found >= OF_NET_CHISLINK && vecConnItems[i]->m_value == SELCONN_UDP + found - OF_NET_CHISLINK)
+			row = i;
+	}
+#endif
+	UiInitList(SelconnFocus, SelconnSelect, SelconnEsc, vecSelConnDlg, true, nullptr, nullptr, row);
 }
 
 void SelconnFree()
@@ -120,6 +170,14 @@ void SelconnFocus(int value)
 	WifiWaitStart = 0; // the player has moved on
 #endif
 	int players = MAX_PLRS;
+#ifdef OPENFPGAOS
+	const int kind = vecConnItems[value]->m_value;
+	if (IsLink(kind)) {
+		CopyUtf8(selconn_Description, _(LinkKinds[kind - SELCONN_UDP].needs), sizeof(selconn_Description));
+		if (kind - SELCONN_UDP + OF_NET_CHISLINK == OF_NET_CABLE)
+			players = 2;
+	} else
+#endif
 	switch (vecConnItems[value]->m_value) {
 	case SELCONN_TCP:
 		CopyUtf8(selconn_Description, _("All computers must be connected to a TCP-compatible network."), sizeof(selconn_Description));
@@ -129,12 +187,6 @@ void SelconnFocus(int value)
 		CopyUtf8(selconn_Description, _("All computers must be connected to the internet."), sizeof(selconn_Description));
 		players = MAX_PLRS;
 		break;
-#ifdef OPENFPGAOS
-	case SELCONN_UDP:
-		CopyUtf8(selconn_Description, _("A ChisLink on the link port that knows your Wi-Fi. For consoles, and for PCs with the bridge program."), sizeof(selconn_Description));
-		players = MAX_PLRS;
-		break;
-#endif
 	case SELCONN_LOOPBACK:
 		CopyUtf8(selconn_Description, _("Play by yourself with no network exposure."), sizeof(selconn_Description));
 		players = 1;
@@ -146,7 +198,7 @@ void SelconnFocus(int value)
 }
 
 #ifdef OPENFPGAOS
-/** When a ChisLink was last seen. */
+/** When there was last something on the link port. */
 uint32_t WifiAdapterSeen;
 bool WifiSelected = false;
 
@@ -177,28 +229,29 @@ void UpdateWifiWait()
 	if (WifiWaitStart == 0)
 		return;
 	const uint32_t now = SDL_GetTicks();
+	const LinkKind &kind = LinkKinds[Link];
 	of_wifi_info_t wifi;
-	switch (of_wifi(1, &wifi)) {
+	switch (of_wifi(OF_NET_CHISLINK + Link, &wifi)) {
 	case OF_WIFI_ON:
 		EndWifiWait({});
 		return;
 	case OF_WIFI_UNSUPPORTED:
-		EndWifiWait(_("This core or its OS does not know the ChisLink."));
+		EndWifiWait(_("This core or its OS cannot do that."));
 		return;
 	case OF_WIFI_NO_ADAPTER:
 		if (now - WifiAdapterSeen > 20000) {
-			EndWifiWait(_("There is no ChisLink on the link port."));
+			EndWifiWait(_(kind.missing));
 			return;
 		}
-		ShowWifiState(_("Looking for the ChisLink..."));
+		ShowWifiState(_(kind.looking));
 		break;
 	default:
 		WifiAdapterSeen = now;
-		ShowWifiState(_("Joining the Wi-Fi. This can take a minute, and a Bluetooth controller is off until then."));
+		ShowWifiState(_(kind.joining));
 		break;
 	}
 	if (now - WifiWaitStart > 60000)
-		EndWifiWait(fmt::format(fmt::runtime(_("The ChisLink did not get into the Wi-Fi (error {:d}).")), wifi.error));
+		EndWifiWait(wifi.error == 0 ? std::string(_(kind.failed)) : fmt::format(fmt::runtime(_("{:s} Error {:d}.")), _(kind.failed), wifi.error));
 }
 #endif
 
@@ -206,6 +259,13 @@ void SelconnSelect(int value)
 {
 	provider = vecConnItems[value]->m_value;
 #ifdef OPENFPGAOS
+	if (IsLink(provider)) {
+		Link = provider - SELCONN_UDP;
+		LinkRow = value;
+		LinkChosen = true;
+		provider = SELCONN_UDP;
+		ConnectionNames[SELCONN_UDP] = LinkKinds[Link].name;
+	}
 	if (provider == SELCONN_UDP && !WifiSelected) {
 		if (WifiWaitStart == 0)
 			WifiWaitStart = WifiAdapterSeen = SDL_GetTicks();
@@ -239,7 +299,7 @@ bool UiSelectProvider(GameData *gameData)
 #ifdef OPENFPGAOS
 		UpdateWifiWait();
 		if (WifiSelected)
-			SelconnSelect(0);
+			SelconnSelect(LinkRow);
 #endif
 	}
 	SelconnFree();

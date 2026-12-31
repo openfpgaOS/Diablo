@@ -30,8 +30,8 @@ namespace {
 
 constexpr uint32_t Broadcast = 0xFFFFFFFF;
 /** A player nobody has heard of for this long is gone. The game itself drops
- * players that stand still for ten seconds. */
-constexpr uint32_t PeerTimeout = 30000;
+ * players that stand still for 45 seconds. */
+constexpr uint32_t PeerTimeout = 60000;
 constexpr uint32_t JoinTimeout = 8000;
 constexpr uint32_t GameTimeout = 10000;
 constexpr uint32_t AnnounceInterval = 3000;
@@ -128,7 +128,7 @@ bool udp_net::OpenSocket(uint16_t port)
 	CloseSocket();
 	of_wifi_info_t wifi;
 	if (of_wifi(1, &wifi) != OF_WIFI_ON) {
-		SDL_SetError("%s", _("The Wi-Fi is not on").data());
+		SDL_SetError("%s", _("There is no connection").data());
 		return false;
 	}
 	port_ = port;
@@ -136,7 +136,7 @@ bool udp_net::OpenSocket(uint16_t port)
 	losses_ = wifi.losses;
 	socket_ = std::max(of_udp_open(port), 0);
 	if (socket_ == 0) {
-		SDL_SetError("%s", _("The ChisLink did not open a connection").data());
+		SDL_SetError("%s", _("No connection could be opened").data());
 		return false;
 	}
 	return true;

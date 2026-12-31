@@ -191,9 +191,9 @@ void CheckPlayerInfoTimeouts()
 			continue;
 		}
 
-		// Time the player out after 15 seconds
-		// if we do not receive valid player info
-		if (SDL_GetTicks() - timerStart >= 15000) {
+		// Time the player out if we do not receive valid player info for 45 seconds,
+		// as in BeginTimeout: it may be putting its cable or adapter back
+		if (SDL_GetTicks() - timerStart >= 45000) {
 			SNetDropPlayer(i, LEAVE_DROP);
 			timerStart = 0;
 		}
@@ -320,12 +320,13 @@ void BeginTimeout()
 	}
 #endif
 
+	// Time to put a cable or an adapter back. Who leaves the game says so, and is not waited for.
 	uint32_t nTicks = SDL_GetTicks() - sglTimeoutStart;
-	if (nTicks > 20000) {
+	if (nTicks > 60000) {
 		gbRunGame = false;
 		return;
 	}
-	if (nTicks < 10000) {
+	if (nTicks < 45000) {
 		return;
 	}
 
