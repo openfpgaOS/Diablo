@@ -2153,6 +2153,28 @@ void InitPadmapActions()
 	    },
 	    nullptr,
 	    CanPlayerTakeAction);
+#if defined(OPENFPGAOS)
+	/* Controllers with triggers have these two as upstream has them. The
+	 * handheld keeps its chords above. */
+	sgOptions.Padmapper.AddAction(
+	    "Character2",
+	    N_("Character"),
+	    N_("Open Character screen."),
+	    ControllerButton_AXIS_TRIGGERLEFT,
+	    [] {
+		    ProcessGameAction(GameAction { GameActionType_TOGGLE_CHARACTER_INFO });
+	    });
+	sgOptions.Padmapper.AddAction(
+	    "Inventory2",
+	    N_("Inventory"),
+	    N_("Open Inventory screen."),
+	    ControllerButton_AXIS_TRIGGERRIGHT,
+	    [] {
+		    ProcessGameAction(GameAction { GameActionType_TOGGLE_INVENTORY });
+	    },
+	    nullptr,
+	    CanPlayerTakeAction);
+#endif
 	sgOptions.Padmapper.AddAction(
 	    "QuestLog",
 	    N_("Quest log"),
@@ -2377,7 +2399,12 @@ void InitPadmapActions()
 	    "Toggle Item Highlighting",
 	    N_("Toggle item highlighting"),
 	    N_("Permanent show/hide items on ground."),
+#if defined(OPENFPGAOS)
+	    /* Controllers with sticks: press the left one. The handheld has none. */
+	    ControllerButton_BUTTON_LEFTSTICK,
+#else
 	    ControllerButton_NONE,
+#endif
 	    nullptr,
 	    [] { ToggleItemLabelHighlight(); });
 	sgOptions.Padmapper.AddAction(

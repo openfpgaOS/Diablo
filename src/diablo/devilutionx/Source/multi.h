@@ -41,6 +41,8 @@ struct GameInfo {
 	std::string name;
 	GameData gameData;
 	std::vector<std::string> players;
+	/** [of] false: gameData is empty, and players only holds a name for the computer */
+	bool detailsKnown = true;
 };
 
 extern bool gbSomebodyWonGameKludge;

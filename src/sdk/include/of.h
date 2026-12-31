@@ -66,6 +66,7 @@ extern "C" {
 #include "of_file.h"
 #include "of_mount.h"
 #include "of_net.h"
+#include "of_udp.h"
 #include "of_analogizer.h"
 #include "of_terminal.h"
 #include "of_cache.h"

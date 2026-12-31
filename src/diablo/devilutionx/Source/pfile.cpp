@@ -56,8 +56,14 @@ namespace {
 /** List of character names for the character selection screen. */
 char hero_names[MAX_CHARACTERS][PlayerNameLength];
 
+std::string GetStashSavePath();
+
 std::string GetSavePath(uint32_t saveNum, string_view savePrefix = {})
 {
+#ifdef OPENFPGAOS
+	if (gbIsMultiplayer)
+		return GetStashSavePath(); // see HeroMemberName
+#endif
 	return StrCat(paths::PrefPath(), savePrefix,
 	    gbIsSpawn
 	        ? (gbIsMultiplayer ? "share_" : "spawn_")
@@ -128,11 +134,11 @@ void RenameTempToPerm(SaveWriter &saveWriter)
 	assert(!GetPermSaveNames(dwIndex, szPerm));
 }
 
-bool ReadHero(SaveReader &archive, PlayerPack *pPack)
+bool ReadHero(SaveReader &archive, PlayerPack *pPack, uint32_t saveNum)
 {
 	size_t read;
 
-	auto buf = ReadArchive(archive, "hero", &read);
+	auto buf = ReadArchive(archive, HeroMemberName(saveNum, "hero").c_str(), &read);
 	if (buf == nullptr)
 		return false;
 
@@ -145,14 +151,14 @@ bool ReadHero(SaveReader &archive, PlayerPack *pPack)
 	return ret;
 }
 
-void EncodeHero(SaveWriter &saveWriter, const PlayerPack *pack)
+void EncodeHero(SaveWriter &saveWriter, const PlayerPack *pack, uint32_t saveNum)
 {
 	size_t packedLen = codec_get_encoded_len(sizeof(*pack));
 	std::unique_ptr<byte[]> packed { new byte[packedLen] };
 
 	memcpy(packed.get(), pack, sizeof(*pack));
 	codec_encode(packed.get(), sizeof(*pack), packedLen, pfile_get_password());
-	saveWriter.WriteFile("hero", packed.get(), packedLen);
+	saveWriter.WriteFile(HeroMemberName(saveNum, "hero").c_str(), packed.get(), packedLen);
 }
 
 SaveWriter GetSaveWriter(uint32_t saveNum)
@@ -499,8 +505,16 @@ void ForEachSaveMemberName(Fn &&fn)
 //
 // Multiplayer archives only ever hold hero/heroitems/hotkeys, so sweeping the
 // wider list is equivalent there.
-void ClearSaveSlot(SaveWriter &saveWriter)
+void ClearSaveSlot(SaveWriter &saveWriter, uint32_t saveNum)
 {
+#ifdef OPENFPGAOS
+	if (gbIsMultiplayer) {
+		// The rest of the archive is the stash and the other heroes.
+		for (const char *name : { "hero", "heroitems", "hotkeys" })
+			saveWriter.RemoveHashEntry(HeroMemberName(saveNum, name).c_str());
+		return;
+	}
+#endif
 	ForEachSaveMemberName([&saveWriter](const char *name) { saveWriter.RemoveHashEntry(name); });
 }
 
@@ -522,10 +536,10 @@ void pfile_write_hero(SaveWriter &saveWriter, bool writeGameData)
 	Player &myPlayer = *MyPlayer;
 
 	PackPlayer(pkplr, myPlayer);
-	EncodeHero(saveWriter, &pkplr);
+	EncodeHero(saveWriter, &pkplr, gSaveNumber);
 	if (!gbVanilla) {
-		SaveHotkeys(saveWriter, myPlayer);
-		SaveHeroItems(saveWriter, myPlayer);
+		SaveHotkeys(saveWriter, myPlayer, gSaveNumber);
+		SaveHeroItems(saveWriter, myPlayer, gSaveNumber);
 	}
 }
 
@@ -660,6 +674,15 @@ void SaveWriter::RemoveHashEntries(bool (*fnGetName)(uint8_t, char *))
 std::optional<SaveReader> OpenSaveArchive(uint32_t saveNum)
 {
 	return CreateSaveReader(GetSavePath(saveNum));
+}
+
+std::string HeroMemberName(uint32_t saveNum, const char *name)
+{
+#ifdef OPENFPGAOS
+	if (gbIsMultiplayer)
+		return StrCat(gbIsHellfire ? "hmulti_" : "multi_", saveNum, "_", name);
+#endif
+	return name;
 }
 
 std::optional<SaveReader> OpenStashArchive()
@@ -897,12 +920,13 @@ bool pfile_ui_set_hero_infos(bool (*uiAddHeroInfo)(_uiheroinfo *))
 		// member, count mismatch) leaves the save untouched; the rewrite
 		// itself is verified and retried, and its narrow torn window is
 		// documented at the function.
-		pfile_migrate_save_layout(i);
+		if (!gbIsMultiplayer)
+			pfile_migrate_save_layout(i);
 
 		std::optional<SaveReader> archive = OpenSaveArchive(i);
 		if (archive) {
 			PlayerPack pkplr;
-			if (ReadHero(*archive, &pkplr)) {
+			if (ReadHero(*archive, &pkplr, i)) {
 				_uiheroinfo uihero;
 				uihero.saveNumber = i;
 				strcpy(hero_names[i], pkplr.pName);
@@ -913,7 +937,7 @@ bool pfile_ui_set_hero_infos(bool (*uiAddHeroInfo)(_uiheroinfo *))
 				Player &player = Players[0];
 
 				UnPackPlayer(pkplr, player);
-				LoadHeroItems(player);
+				LoadHeroItems(player, i);
 				RemoveAllInvalidItems(player);
 				CalcPlrInv(player, false);
 
@@ -956,18 +980,18 @@ bool pfile_ui_save_create(_uiheroinfo *heroinfo)
 	giNumberOfLevels = gbIsHellfire ? 25 : 17;
 
 	SaveWriter saveWriter = GetSaveWriter(saveNum);
-	ClearSaveSlot(saveWriter);
+	ClearSaveSlot(saveWriter, saveNum);
 	CopyUtf8(hero_names[saveNum], heroinfo->name, sizeof(hero_names[saveNum]));
 
 	Player &player = Players[0];
 	CreatePlayer(player, heroinfo->heroclass);
 	CopyUtf8(player._pName, heroinfo->name, PlayerNameLength);
 	PackPlayer(pkplr, player);
-	EncodeHero(saveWriter, &pkplr);
+	EncodeHero(saveWriter, &pkplr, saveNum);
 	Game2UiPlayer(player, heroinfo, false);
 	if (!gbVanilla) {
-		SaveHotkeys(saveWriter, player);
-		SaveHeroItems(saveWriter, player);
+		SaveHotkeys(saveWriter, player, saveNum);
+		SaveHeroItems(saveWriter, player, saveNum);
 	}
 
 	// [of] A create whose writes did not land is not a character. Without this
@@ -980,7 +1004,7 @@ bool pfile_ui_save_create(_uiheroinfo *heroinfo)
 	if (saveWriter.HadWriteFailure()) {
 		LogError("pfile: could not create a character in slot {}", saveNum);
 		hero_names[saveNum][0] = '\0';
-		ClearSaveSlot(saveWriter);
+		ClearSaveSlot(saveWriter, saveNum);
 		return false;
 	}
 
@@ -994,6 +1018,7 @@ bool pfile_delete_save(_uiheroinfo *heroInfo)
 		hero_names[saveNum][0] = '\0';
 
 #ifdef OPENFPGAOS
+		// (A multiplayer hero has no file of its own in any case.)
 		// [of] On the openfpgaOS slot filesystem a save is a fixed,
 		// preallocated CRAM window, not a real file: unlink/remove() is a
 		// no-op there (like truncate()), so RemoveFile() below never clears
@@ -1008,8 +1033,10 @@ bool pfile_delete_save(_uiheroinfo *heroInfo)
 		// character was played in -- see the comment there.
 		{
 			SaveWriter saveWriter = GetSaveWriter(saveNum);
-			ClearSaveSlot(saveWriter);
+			ClearSaveSlot(saveWriter, saveNum);
 		}
+		if (gbIsMultiplayer)
+			return true;
 #endif
 
 		RemoveFile(GetSavePath(saveNum).c_str());
@@ -1024,7 +1051,7 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 		std::optional<SaveReader> archive = OpenSaveArchive(saveNum);
 		if (!archive)
 			app_fatal(_("Unable to open archive"));
-		if (!ReadHero(*archive, &pkplr))
+		if (!ReadHero(*archive, &pkplr, saveNum))
 			app_fatal(_("Unable to load character"));
 
 		gbValidSaveFile = ArchiveContainsGame(*archive);
@@ -1033,7 +1060,7 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 	}
 
 	UnPackPlayer(pkplr, player);
-	LoadHeroItems(player);
+	LoadHeroItems(player, saveNum);
 	RemoveAllInvalidItems(player);
 	CalcPlrInv(player, false);
 }

@@ -188,6 +188,22 @@ Release preparation and the changes in 1.1.4 are documented in
 [the release notes](docs/releases/diablo-v1.1.4.md); earlier notes are in
 [docs/releases](docs/releases/).
 
+## Multiplayer
+
+Up to four players, Pockets and PCs with DevilutionX 1.5.5, over the Wi-Fi of a
+ChisLink on the link port. See [docs/multiplayer.md](docs/multiplayer.md).
+
+### Xbox controller through a ChisLink
+
+With a ChisLink in the link port, one Xbox Wireless Controller
+works as player 1, without the dock. It connects by itself after the start, which
+can take 30 seconds. The first time, hold its pair button until the light blinks
+fast. View is Select and Menu is Start.
+
+The ChisLink must already know your Wi-Fi. To keep the Wi-Fi and the controller
+connected at the same time, it needs our own firmware, *pocketlink*: see the
+[core release](https://github.com/openfpgaOS/openfpgaCore/releases/tag/openfpgaos-pocket-v1.3.0). With the maker's firmware, use one of the two.
+
 ## Credits
 
 - [DevilutionX](https://github.com/diasurgical/devilutionx) — the engine this

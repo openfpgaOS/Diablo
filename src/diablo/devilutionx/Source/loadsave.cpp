@@ -2185,7 +2185,7 @@ size_t HotkeysSize(size_t nHotkeys = NumHotkeys)
 
 void LoadHotkeys()
 {
-	LoadHelper file(OpenSaveArchive(gSaveNumber), "hotkeys");
+	LoadHelper file(OpenSaveArchive(gSaveNumber), HeroMemberName(gSaveNumber, "hotkeys").c_str());
 	if (!file.IsValid())
 		return;
 
@@ -2225,9 +2225,10 @@ void LoadHotkeys()
 	myPlayer._pRSplType = static_cast<SpellType>(file.NextLE<uint8_t>());
 }
 
-void SaveHotkeys(SaveWriter &saveWriter, const Player &player)
+void SaveHotkeys(SaveWriter &saveWriter, const Player &player, uint32_t saveNum)
 {
-	SaveHelper file(saveWriter, "hotkeys", HotkeysSize());
+	const std::string name = HeroMemberName(saveNum, "hotkeys");
+	SaveHelper file(saveWriter, name.c_str(), HotkeysSize());
 
 	// Write the number of spell hotkeys
 	file.WriteLE<uint8_t>(static_cast<uint8_t>(NumHotkeys));
@@ -2245,9 +2246,9 @@ void SaveHotkeys(SaveWriter &saveWriter, const Player &player)
 	file.WriteLE<uint8_t>(static_cast<uint8_t>(player._pRSplType));
 }
 
-void LoadHeroItems(Player &player)
+void LoadHeroItems(Player &player, uint32_t saveNum)
 {
-	LoadHelper file(OpenSaveArchive(gSaveNumber), "heroitems");
+	LoadHelper file(OpenSaveArchive(saveNum), HeroMemberName(saveNum, "heroitems").c_str());
 	if (!file.IsValid())
 		return;
 
@@ -2529,10 +2530,11 @@ void LoadGame(bool firstflag)
 	gbIsHellfireSaveGame = gbIsHellfire;
 }
 
-void SaveHeroItems(SaveWriter &saveWriter, Player &player)
+void SaveHeroItems(SaveWriter &saveWriter, Player &player, uint32_t saveNum)
 {
 	size_t itemCount = static_cast<size_t>(NUM_INVLOC) + InventoryGridCells + MaxBeltItems;
-	SaveHelper file(saveWriter, "heroitems", itemCount * (gbIsHellfire ? HellfireItemSaveSize : DiabloItemSaveSize) + sizeof(uint8_t));
+	const std::string name = HeroMemberName(saveNum, "heroitems");
+	SaveHelper file(saveWriter, name.c_str(), itemCount * (gbIsHellfire ? HellfireItemSaveSize : DiabloItemSaveSize) + sizeof(uint8_t));
 
 	file.WriteLE<uint8_t>(gbIsHellfire ? 1 : 0);
 

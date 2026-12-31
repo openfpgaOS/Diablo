@@ -1,6 +1,6 @@
 # DevilutionX (Diablo) port to openfpgaOS (Analogue Pocket) — build.
 #
-# Cross-compiles DevilutionX (NONET + NOSOUND config) for RISC-V rv32imafc,
+# Cross-compiles DevilutionX (NOSOUND config, no TCP and no ZeroTier) for RISC-V rv32imafc,
 # statically linking musl + the toolchain's libstdc++/libsupc++ (with the
 # _impure_ptr glue) against the openfpgaOS HAL via the SDL2 shim in sdl/.
 #
@@ -71,8 +71,8 @@ APPINC := -I$(CURDIR) -I$(CURDIR)/sdl/include -I$(DX)/Source \
           -I$(DX)/3rdParty/PKWare -I$(SDK)/include
 SYSINC := -nostdinc $(CXXINC) -isystem $(MUSL)/include -isystem $(GXXINC)
 
-# ── Defines (mirror the CMake NONET+NOSOUND configuration) ────────────
-DEFS := -DNONET -DOPENFPGAOS -DDVL_NO_FILESYSTEM -DDEVILUTIONX_DISABLE_RTTI -DDEVILUTIONX_DISABLE_EXCEPTIONS \
+# ── Defines (mirror the CMake NOSOUND configuration; multiplayer is dvlnet/udp_net.cpp) ────────────
+DEFS := -DDISABLE_TCP -DDISABLE_ZERO_TIER -DOPENFPGAOS -DDVL_NO_FILESYSTEM -DDEVILUTIONX_DISABLE_RTTI -DDEVILUTIONX_DISABLE_EXCEPTIONS \
         -DDEVILUTIONX_RESAMPLER_SPEEX -DDEVILUTIONX_DEFAULT_RESAMPLER=Speex \
         -DDEVILUTIONX_DISPLAY_TEXTURE_FORMAT=SDL_PIXELFORMAT_RGB888 \
         -DDEVILUTIONX_PALETTE_TRANSPARENCY_BLACK_16_LUT=1

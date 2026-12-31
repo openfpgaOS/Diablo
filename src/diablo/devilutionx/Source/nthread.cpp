@@ -5,6 +5,7 @@
  */
 #include "nthread.h"
 
+#include <algorithm>
 #include <cstdint>
 
 #include <fmt/core.h>
@@ -39,6 +40,10 @@ int8_t sgbPacketCountdown;
 bool sgbThreadIsRunning;
 SdlThread Thread;
 
+#ifdef OPENFPGAOS
+bool IsPumping;
+uint32_t NextPump;
+#else
 void NthreadHandler()
 {
 	if (!nthread_should_run) {
@@ -62,8 +67,30 @@ void NthreadHandler()
 			return;
 	}
 }
+#endif
 
 } // namespace
+
+#ifdef OPENFPGAOS
+void nthread_pump()
+{
+	if (!nthread_should_run || !sgbThreadIsRunning || IsPumping)
+		return;
+	if (static_cast<int32_t>(SDL_GetTicks() - NextPump) < 0)
+		return;
+	IsPumping = true;
+	int delta;
+	int ticks = 0;
+	do {
+		nthread_send_and_recv_turn(0, 0);
+		delta = gnTickDelay;
+		if (nthread_recv_turns())
+			delta = last_tick - SDL_GetTicks();
+	} while (delta <= 0 && ++ticks < 100);
+	NextPump = SDL_GetTicks() + std::max(delta, 0);
+	IsPumping = false;
+}
+#endif
 
 void nthread_terminate_game(const char *pszFcn)
 {
@@ -183,9 +210,13 @@ void nthread_start(bool setTurnUpperBit)
 		gdwNormalMsgSize = largestMsgSize;
 	if (gbIsMultiplayer) {
 		sgbThreadIsRunning = false;
+#ifndef OPENFPGAOS
 		MemCrit.lock();
+#endif
 		nthread_should_run = true;
+#ifndef OPENFPGAOS
 		Thread = SdlThread { NthreadHandler };
+#endif
 	}
 }
 
@@ -204,6 +235,14 @@ void nthread_cleanup()
 
 void nthread_ignore_mutex(bool bStart)
 {
+#ifdef OPENFPGAOS
+	if (!nthread_should_run)
+		return;
+	if (bStart)
+		NextPump = SDL_GetTicks();
+	sgbThreadIsRunning = bStart;
+	nthread_pump();
+#else
 	if (!Thread.joinable())
 		return;
 
@@ -212,6 +251,7 @@ void nthread_ignore_mutex(bool bStart)
 	else
 		MemCrit.lock();
 	sgbThreadIsRunning = bStart;
+#endif
 }
 
 bool nthread_has_500ms_passed(bool *drawGame /*= nullptr*/)

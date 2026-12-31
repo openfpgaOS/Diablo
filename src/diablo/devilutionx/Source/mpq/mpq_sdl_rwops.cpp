@@ -6,6 +6,7 @@
 #include <vector>
 
 #ifdef OPENFPGAOS
+#include "nthread.h"
 #include "platform/of_mpq_prefetch.h"
 #endif
 
@@ -122,6 +123,11 @@ static SizeType MpqFileRwRead(struct SDL_RWops *context, void *ptr, SizeType siz
 				return 0;
 			}
 			data.blockRead = true;
+#ifdef OPENFPGAOS
+			// Loading the graphics of a level takes longer than the other
+			// players wait for us.
+			nthread_pump();
+#endif
 		}
 
 		const uint32_t blockPosition = data.position - blockNumber * data.blockSize;

@@ -1,3 +1,15 @@
+# Pocket release 2026-12-31 (openfpgaOS core 1.3.0, OS 1.3.0):
+# pocket/os.bin, ap_core.sof (os25) and these images. The boot code in the images
+# is that of 1.2.0; it runs every os.bin with the same link id (c0e98ace).
+# os20: CPU/memory 95/158.3 MHz, seed 67, setup +0.307 ns, worst hold +0.049 ns
+# os20b: CPU/memory 95/158.3 MHz, seed 4, setup +0.395 ns, worst hold +0.073 ns (sprite blitter)
+# os25: CPU/memory 100/160 MHz, seed 3, setup +0.072 ns, worst hold +0.065 ns
+# os30: CPU/memory 95/158.3 MHz, seed 10, setup +0.146 ns, worst hold +0.085 ns
+# New in all of them: the link port for a ChisLink, driven by the OS (controller, network).
+# The logic passes every timing check. The memory pins do not on paper: their clock
+# phase was measured on one Pocket at 158.3 MHz and is carried over to 160 MHz.
+# loader.bin unchanged. Other entries keep their prior provenance; images not
+# listed here predate this kernel. Earlier notes below describe earlier images.
 # Pocket release 2026-12-29 (openfpgaOS core 1.2.0, OS 1.2.0):
 # pocket/os.bin, ap_core.sof (os25) and these images. The boot code in the images
 # is that of 1.1.2; it runs every os.bin with the same link id (c0e98ace).
@@ -81,11 +93,11 @@
 769c01d5b16c190a9d7745264e5072e4  ./bank.ofsf
 dbbe04bfc0291c709b3e8792c788feec  ./mister/openfpgaOS.rbf
 1e267263ade2594c2e84973a3231c779  ./mister/os.bin
-c65c24df2166781b365f31bce237d3f3  ./pocket/ap_core.sof
+5bc210611ec8471be01acdb55c960bd4  ./pocket/ap_core.sof
 48c625e82daf68d14680893ac8cb27af  ./pocket/loader.bin
-d0513baea5f27822a886863bd99288a6  ./pocket/os.bin
-56fec46d49977f1243afa85cd1534ed8  ./pocket/os20.rbf_r
-7e1ea161a0bf7e61ebe4bdc21ff2d73a  ./pocket/os20b.rbf_r
-453d38bc9254c579fccd06a6884fcf8f  ./pocket/os25.rbf_r
+e8b32286e1706da6b5abf4e561a9145d  ./pocket/os.bin
+932dc9556cd9ad69706959fd08e1b735  ./pocket/os20.rbf_r
+849be9eb282e2c62a7f53da9cfb00806  ./pocket/os20b.rbf_r
+83a839fcd852199f761340af31ab0f35  ./pocket/os25.rbf_r
 3a960eeb817d8bd4e4f7d789e29e7f20  ./pocket/os25zf.rbf_r
-ea1a0a3e4474a232788bfb9afa627de0  ./pocket/os30.rbf_r
+06f6291b2a7610fda38b5e7a8ddf473a  ./pocket/os30.rbf_r

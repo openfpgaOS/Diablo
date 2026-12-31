@@ -13,6 +13,7 @@ enum conn_type : uint8_t {
 	SELCONN_ZT,
 	SELCONN_TCP,
 	SELCONN_LOOPBACK,
+	SELCONN_UDP, // [of] the UDP of the OS, dvlnet/udp_net.h
 };
 
 enum event_type : uint8_t {

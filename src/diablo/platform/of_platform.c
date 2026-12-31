@@ -175,8 +175,10 @@ void of_platform_init(void)
 	 * and Hellfire stashes are one shared archive: Diablo-mode LoadStash
 	 * prunes Hellfire-only items (RemoveInvalidItem) and a Diablo-mode
 	 * stash write persists that pruned copy.
-	 * NOTE: shareware ("stash_spawn.sv") and multiplayer ("multi_N.sv")
-	 * names remain unregistered -- those modes have no slots on this core. */
+	 * Multiplayer heroes of both games are in this archive too, under
+	 * names of their own (HeroMemberName in pfile.cpp).
+	 * NOTE: the shareware's name ("stash_spawn.sv") remains unregistered:
+	 * its stash and multiplayer heroes are not saved on this core. */
 	bind_if_unbound(8, "stash.sv");
 	bind_if_unbound(8, "stash.hsv");
 

@@ -25,7 +25,7 @@ def main():
     source = game / "devilutionx/Source"
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     flags = ["-std=gnu++20", "-O1", "-g", "-fno-rtti", "-ffunction-sections", "-fdata-sections",
-             "-DOF_PC", "-DOPENFPGAOS", "-DNONET", "-DDVL_NO_FILESYSTEM",
+             "-DOF_PC", "-DOPENFPGAOS", "-DDISABLE_TCP", "-DDISABLE_ZERO_TIER", "-DDVL_NO_FILESYSTEM",
              "-DDEVILUTIONX_DISABLE_RTTI", "-DDEVILUTIONX_DISABLE_EXCEPTIONS",
              "-DDEVILUTIONX_RESAMPLER_SPEEX", "-DDEVILUTIONX_DEFAULT_RESAMPLER=Speex",
              "-DDEVILUTIONX_DISPLAY_TEXTURE_FORMAT=SDL_PIXELFORMAT_RGB888",

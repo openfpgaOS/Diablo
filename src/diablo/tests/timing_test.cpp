@@ -24,6 +24,7 @@ void Reset(uint64_t now = 0)
 }
 } // namespace
 
+namespace devilution { void nthread_pump() {} }
 extern "C" unsigned of_time_ms() { return static_cast<unsigned>(clockUs / 1000); }
 extern "C" void of_aulib_pump()
 {

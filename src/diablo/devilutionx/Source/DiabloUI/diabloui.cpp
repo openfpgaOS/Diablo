@@ -130,6 +130,9 @@ UiList *gUiList = nullptr;
 bool UiItemsWraps;
 std::optional<TextInputState> UiTextInputState;
 bool allowEmptyTextInput = false;
+#ifdef OPENFPGAOS
+bool PadTextIsAddress = false;
+#endif
 
 uint32_t fadeTc;
 int fadeValue = 0;
@@ -184,6 +187,9 @@ void UiInitList(void (*fnFocus)(int value), void (*fnSelect)(int value), void (*
 			SDL_SetTextInputRect(&item->m_rect);
 			textInputActive = true;
 			allowEmptyTextInput = pItemUIEdit->m_allowEmpty;
+#ifdef OPENFPGAOS
+			PadTextIsAddress = pItemUIEdit->m_max_length > 16; // names are shorter
+#endif
 #ifdef __SWITCH__
 			switch_start_text_input(pItemUIEdit->m_hint, pItemUIEdit->m_value, pItemUIEdit->m_max_length);
 #elif defined(__vita__)
@@ -350,8 +356,51 @@ void SelheroCatToName(const char *inBuf, char *outBuf, int cnt)
 	CopyUtf8(dest, inBuf, destCount);
 }
 
+#ifdef OPENFPGAOS
+/** Text input without a keyboard: up and down change the last character, right adds one, left removes it. */
+bool EditTextWithPad(MenuAction menuAction)
+{
+	const string_view characters = PadTextIsAddress
+	    ? "0123456789.:-abcdefghijklmnopqrstuvwxyz"
+	    : "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+	TextInputState &text = *UiTextInputState;
+	int step = 1;
+	switch (menuAction) {
+	case MenuAction_LEFT:
+		text.setCursorToEnd();
+		text.backspace(/*word=*/false);
+		return true;
+	case MenuAction_RIGHT:
+		text.setCursorToEnd();
+		text.type(characters.substr(0, 1));
+		return true;
+	case MenuAction_DOWN:
+		step = -1;
+		break;
+	case MenuAction_UP:
+		break;
+	default:
+		return false;
+	}
+	text.setCursorToEnd();
+	size_t next = 0;
+	if (!text.empty()) {
+		const size_t at = characters.find(text.value().back());
+		text.backspace(/*word=*/false);
+		if (at != string_view::npos)
+			next = (at + characters.size() + step) % characters.size();
+	}
+	text.type(characters.substr(next, 1));
+	return true;
+}
+#endif
+
 bool HandleMenuAction(MenuAction menuAction)
 {
+#ifdef OPENFPGAOS
+	if (UiTextInputState && EditTextWithPad(menuAction))
+		return true;
+#endif
 	switch (menuAction) {
 	case MenuAction_SELECT:
 		UiFocusNavigationSelect();

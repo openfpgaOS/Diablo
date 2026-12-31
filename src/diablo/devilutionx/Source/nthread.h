@@ -29,6 +29,14 @@ void nthread_set_turn_upper_bit();
 void nthread_start(bool setTurnUpperBit);
 void nthread_cleanup();
 void nthread_ignore_mutex(bool bStart);
+#ifdef OPENFPGAOS
+/**
+ * @brief There are no threads here. What the thread does upstream while a level
+ * is loaded, sending our turns so that the other players can go on, happens in
+ * this function. It does nothing at other times. Call it often.
+ */
+void nthread_pump();
+#endif
 
 /**
  * @brief Checks if it's time for the logic to advance

@@ -10,6 +10,9 @@
 #ifndef DISABLE_TCP
 #include "dvlnet/tcp_client.h"
 #endif
+#ifdef OPENFPGAOS
+#include "dvlnet/udp_net.h"
+#endif
 #endif
 #include "dvlnet/loopback.h"
 
@@ -29,6 +32,10 @@ std::unique_ptr<abstract_net> abstract_net::MakeNet(provider_t provider)
 #ifndef DISABLE_ZERO_TIER
 	case SELCONN_ZT:
 		return std::make_unique<cdwrap<base_protocol<protocol_zt>>>();
+#endif
+#ifdef OPENFPGAOS
+	case SELCONN_UDP:
+		return std::make_unique<cdwrap<udp_net>>();
 #endif
 	case SELCONN_LOOPBACK:
 		return std::make_unique<loopback>();

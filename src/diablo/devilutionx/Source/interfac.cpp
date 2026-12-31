@@ -22,6 +22,7 @@
 #include "hwcursor.hpp"
 #include "init.h"
 #include "loadsave.h"
+#include "nthread.h"
 #include "pfile.h"
 #include "plrmsg.h"
 #include "utils/sdl_geometry.h"
@@ -272,6 +273,9 @@ void interface_msg_pump()
 
 void IncProgress()
 {
+#ifdef OPENFPGAOS
+	nthread_pump();
+#endif
 	if (!HeadlessMode && !demo::IsRunning())
 		interface_msg_pump();
 	if (!IsProgress)

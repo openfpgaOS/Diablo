@@ -119,6 +119,17 @@ struct HeroCompareResult {
 };
 
 std::optional<SaveReader> OpenSaveArchive(uint32_t saveNum);
+
+/**
+ * @brief [of] The name of a hero's "hero", "heroitems" or "hotkeys" in the archive
+ * that OpenSaveArchive() opens.
+ *
+ * There are ten save windows, and single-player heroes have them all. A
+ * multiplayer hero is small, it has no levels, so all of them live in the window
+ * of the stash, told apart by these names. Hellfire's are other heroes than
+ * Diablo's, as upstream, although both games have the same stash window.
+ */
+std::string HeroMemberName(uint32_t saveNum, const char *name);
 std::optional<SaveReader> OpenStashArchive();
 const char *pfile_get_password();
 std::unique_ptr<byte[]> ReadArchive(SaveReader &archive, const char *pszName, size_t *pdwLen = nullptr);

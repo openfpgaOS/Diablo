@@ -68,6 +68,12 @@ void selgame_Free()
 	selgame_FreeVectors();
 }
 
+/** Whether games are found by asking around. */
+bool HasGameList()
+{
+	return IsAnyOf(provider, SELCONN_ZT, SELCONN_UDP);
+}
+
 bool IsGameCompatible(const GameData &data)
 {
 	return (data.versionMajor == PROJECT_VERSION_MAJOR
@@ -148,7 +154,7 @@ void UiInitGameSelectionList(string_view search)
 	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Create Public Game"), 1, UiFlags::ColorUiGold));
 	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join Game"), 2, UiFlags::ColorUiGold));
 
-	if (provider == SELCONN_ZT) {
+	if (HasGameList()) {
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>("", -1, UiFlags::ElementDisabled));
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Public Games"), -1, UiFlags::ElementDisabled | UiFlags::ColorWhitegold));
 
@@ -221,13 +227,18 @@ void selgame_GameSelection_Focus(int value)
 			CopyUtf8(selgame_Description, _("Enter Game ID to join a game already in progress."), sizeof(selgame_Description));
 		} else {
 			CopyUtf8(selgame_Description, _("Enter an IP or a hostname to join a game already in progress."), sizeof(selgame_Description));
+#ifdef OPENFPGAOS
+			CopyUtf8(selgame_Description, _("Enter the address of a console or PC to join its game. D-pad up and down change the last character, right adds one, left removes it."), sizeof(selgame_Description));
+#endif
 		}
 		break;
 	default:
 		const GameInfo &gameInfo = Gamelist[item.m_value - 3];
 		std::string infoString = std::string(_("Join the public game already in progress."));
 		infoString.append("\n\n");
-		if (IsGameCompatible(gameInfo.gameData)) {
+		if (!gameInfo.detailsKnown) {
+			infoString = fmt::format(fmt::runtime(_("Join the game on the PC {:s}. Create it there first.")), gameInfo.players.empty() ? "" : gameInfo.players[0]);
+		} else if (IsGameCompatible(gameInfo.gameData)) {
 			string_view difficulty;
 			switch (gameInfo.gameData.nDifficulty) {
 			case DIFF_NORMAL:
@@ -616,7 +627,7 @@ void selgame_Password_Select(int /*value*/)
 	if (selgame_selectedGame > 1) {
 		bool allowJoin = true;
 		if (selgame_selectedGame > 2)
-			allowJoin = IsGameCompatible(Gamelist[selgame_selectedGame - 3].gameData);
+			allowJoin = !Gamelist[selgame_selectedGame - 3].detailsKnown || IsGameCompatible(Gamelist[selgame_selectedGame - 3].gameData);
 		if (provider == SELCONN_ZT) {
 			for (unsigned int i = 0; i < (sizeof(selgame_Ip) / sizeof(selgame_Ip[0])); i++) {
 				selgame_Ip[i] = (selgame_Ip[i] >= 'A' && selgame_Ip[i] <= 'Z') ? selgame_Ip[i] + 'a' - 'A' : selgame_Ip[i];
@@ -694,6 +705,26 @@ void RefreshGameList()
 
 	uint32_t currentTime = SDL_GetTicks();
 
+#ifdef OPENFPGAOS
+	if (provider == SELCONN_UDP) {
+		// Answers take milliseconds here, and one packet can be lost.
+		const bool wasLoading = firstPublicGameInfoRequestSend == 0 || currentTime - firstPublicGameInfoRequestSend < 2500;
+		if ((lastRequest == 0 || currentTime - lastRequest > 1500) && DvlNet_SendInfoRequest()) {
+			lastRequest = currentTime;
+			if (firstPublicGameInfoRequestSend == 0)
+				firstPublicGameInfoRequestSend = currentTime;
+		}
+		if (currentTime - lastUpdate > (wasLoading ? 250 : 1000)) {
+			lastUpdate = currentTime;
+			const int gameIndex = vecSelGameDlgItems[HighlightedItem]->m_value - 3;
+			const std::string gameSearch = gameIndex >= 0 ? Gamelist[gameIndex].name : "";
+			Gamelist = DvlNet_GetGamelist();
+			UiInitGameSelectionList(gameSearch);
+		}
+		return;
+	}
+#endif
+
 	if ((lastRequest == 0 || currentTime - lastRequest > 30000) && DvlNet_SendInfoRequest()) {
 		lastRequest = currentTime;
 		lastUpdate = currentTime - 3000; // Give 2 sec for responses, but don't wait 5
@@ -731,7 +762,7 @@ bool UiSelectGame(GameData *gameData, int *playerId)
 	while (!selgame_endMenu) {
 		UiClearScreen();
 		UiPollAndRender();
-		if (provider == SELCONN_ZT)
+		if (HasGameList())
 			RefreshGameList();
 	}
 	selgame_Free();

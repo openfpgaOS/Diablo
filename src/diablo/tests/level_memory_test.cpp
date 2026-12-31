@@ -112,6 +112,7 @@ void operator delete[](void *p, size_t) noexcept { ::operator delete(p); }
 
 namespace Aulib { Stream::~Stream() = default; }
 namespace devilution {
+void BlitLevelEnd() {}
 // These paths aren't under test; no audio or missile buffers are created.
 TSnd::~TSnd() = default;
 MissileFileData MissileSpriteData[256];

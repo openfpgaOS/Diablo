@@ -30,6 +30,7 @@
 /* Audio mixer pump (implemented in of_aulib.cpp). There is no audio thread
  * on this platform, so the SDL shim drives it from the main loop. */
 extern "C" void of_aulib_pump(void);
+namespace devilution { void nthread_pump(); } /* nthread.cpp: keeps a network game going while a level loads */
 
 /* Diablo platform provisioning (of_platform.c): maps DevilutionX's
  * data/config/save filenames to APF slots. */
@@ -858,6 +859,7 @@ static void present_screen(void) {
 		g_screen->pixels = of_video_surface();
 	}
 	of_aulib_pump(); /* keep the audio FIFO fed every presented frame */
+	devilution::nthread_pump();
 }
 int SDL_UpdateWindowSurface(SDL_Window *win) { (void)win; present_screen(); return 0; }
 int SDL_UpdateWindowSurfaceRects(SDL_Window *win, const SDL_Rect *r, int n) { (void)win;(void)r;(void)n; present_screen(); return 0; }
@@ -949,6 +951,7 @@ void SDL_Delay(Uint32 ms){
 	while (static_cast<Uint32>(of_time_ms() - start) < ms) {
 		usleep(1000);
 		of_aulib_pump();
+		devilution::nthread_pump();
 	}
 }
 SDL_TimerID SDL_AddTimer(Uint32 i, SDL_TimerCallback cb, void *p){ (void)i;(void)cb;(void)p; return 0; }
@@ -988,6 +991,8 @@ static SDL_GameControllerButton of_to_cbtn(uint32_t bit) {
 	case OF_BTN_X: return SDL_CONTROLLER_BUTTON_X;
 	case OF_BTN_Y: return SDL_CONTROLLER_BUTTON_Y;
 	case OF_BTN_L1: return SDL_CONTROLLER_BUTTON_LEFTSHOULDER;
+	case OF_BTN_L3: return SDL_CONTROLLER_BUTTON_LEFTSTICK;
+	case OF_BTN_R3: return SDL_CONTROLLER_BUTTON_RIGHTSTICK;
 	case OF_BTN_R1: return SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;
 	case OF_BTN_SELECT: return SDL_CONTROLLER_BUTTON_BACK;
 	case OF_BTN_START: return SDL_CONTROLLER_BUTTON_START;
@@ -1093,7 +1098,14 @@ static void mouse_flush_events(void) {
 	}
 }
 
-static int g_prev_axes[4];   /* last emitted LX,LY,RX,RY (deadzone-gated) */
+/* A trigger as an SDL axis. Some controllers have buttons there. */
+static int trigger_axis(const of_input_state_t &st, bool right) {
+	if (st.buttons & (right ? OF_BTN_R2 : OF_BTN_L2)) return 32767;
+	const int v = right ? st.trigger_r : st.trigger_l;
+	return v > 32767 ? 32767 : v;
+}
+
+static int g_prev_axes[6];   /* last emitted LX,LY,RX,RY,LT,RT (deadzone-gated) */
 static void poll_and_synthesize(void) {
 	of_input_poll();
 	of_input_state_t st; of_input_state(0, &st);
@@ -1115,8 +1127,9 @@ static void poll_and_synthesize(void) {
 	struct { SDL_GameControllerAxis ax; int v; } axes[] = {
 		{ SDL_CONTROLLER_AXIS_LEFTX, st.joy_lx }, { SDL_CONTROLLER_AXIS_LEFTY, st.joy_ly },
 		{ SDL_CONTROLLER_AXIS_RIGHTX, st.joy_rx }, { SDL_CONTROLLER_AXIS_RIGHTY, st.joy_ry },
+		{ SDL_CONTROLLER_AXIS_TRIGGERLEFT, trigger_axis(st, false) }, { SDL_CONTROLLER_AXIS_TRIGGERRIGHT, trigger_axis(st, true) },
 	};
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 6; i++) {
 		int d = axes[i].v - g_prev_axes[i]; if (d < 0) d = -d;
 		if (d <= AXIS_EPS) continue;
 		g_prev_axes[i] = axes[i].v;
@@ -1233,6 +1246,8 @@ SDL_bool SDL_GameControllerGetButton(SDL_GameController *c, SDL_GameControllerBu
 	case SDL_CONTROLLER_BUTTON_Y: return (st.buttons&OF_BTN_Y)?SDL_TRUE:SDL_FALSE;
 	case SDL_CONTROLLER_BUTTON_BACK: return (st.buttons&OF_BTN_SELECT)?SDL_TRUE:SDL_FALSE;
 	case SDL_CONTROLLER_BUTTON_START: return (st.buttons&OF_BTN_START)?SDL_TRUE:SDL_FALSE;
+	case SDL_CONTROLLER_BUTTON_LEFTSTICK: return (st.buttons&OF_BTN_L3)?SDL_TRUE:SDL_FALSE;
+	case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return (st.buttons&OF_BTN_R3)?SDL_TRUE:SDL_FALSE;
 	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return (st.buttons&OF_BTN_L1)?SDL_TRUE:SDL_FALSE;
 	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return (st.buttons&OF_BTN_R1)?SDL_TRUE:SDL_FALSE;
 	case SDL_CONTROLLER_BUTTON_DPAD_UP: return (st.buttons&OF_BTN_UP)?SDL_TRUE:SDL_FALSE;
@@ -1247,7 +1262,7 @@ Sint16 SDL_GameControllerGetAxis(SDL_GameController *c, SDL_GameControllerAxis a
 	switch(a){
 	case SDL_CONTROLLER_AXIS_LEFTX: return st.joy_lx; case SDL_CONTROLLER_AXIS_LEFTY: return st.joy_ly;
 	case SDL_CONTROLLER_AXIS_RIGHTX: return st.joy_rx; case SDL_CONTROLLER_AXIS_RIGHTY: return st.joy_ry;
-	case SDL_CONTROLLER_AXIS_TRIGGERLEFT: return (Sint16)st.trigger_l; case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: return (Sint16)st.trigger_r;
+	case SDL_CONTROLLER_AXIS_TRIGGERLEFT: return (Sint16)trigger_axis(st, false); case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: return (Sint16)trigger_axis(st, true);
 	default: return 0;
 	}
 }

@@ -17,6 +17,7 @@
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr); std::exit(1); } } while (0)
 
+namespace devilution { void nthread_pump() {} }
 extern "C" void of_aulib_pump(void);
 
 namespace {
