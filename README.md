@@ -190,8 +190,9 @@ Release preparation and the changes in 1.1.4 are documented in
 
 ## Multiplayer
 
-Up to four players, Pockets and PCs with DevilutionX 1.5.5, over the Wi-Fi of a
-ChisLink on the link port. See [docs/multiplayer.md](docs/multiplayer.md).
+Up to four players through the link port: over Wi-Fi with a ChisLink, also with PCs
+that run DevilutionX 1.5.5; over a Game Boy Advance link cable (two Pockets); or with
+a Game Boy Advance Wireless Adapter on every Pocket. See [docs/multiplayer.md](docs/multiplayer.md).
 
 ### Xbox controller through a ChisLink
 
